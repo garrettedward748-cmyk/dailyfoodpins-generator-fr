@@ -4112,10 +4112,32 @@ async function uiJobTiles({ jobId = '', selectors = null } = {}) {
   const ui = uiSelectors(selectors);
   let tiles = await readAwake(tab, () => jobTiles(tab.id, ui, jobId), null);
   if (!Array.isArray(tiles)) return { error: 'the page did not answer' };
+  // A tile of this job's no longer working that has no clip to show, or sits
+  // off the screen: Flow's grid empties the tiles it scrolls away (seen
+  // 2026-11-29 as "tiles [None]" on a clip that had finished), so nothing
+  // could be hovered and the clip was waited on until it timed out. Brought
+  // back into view, it draws its still again.
+  const view = await readAwake(tab, () => chrome.scripting.executeScript({
+    target: { tabId: tab.id }, world: 'MAIN', func: () => innerHeight,
+  }).then(([o]) => o?.result || 0), 0);
+  const away = tiles.find((t) => !t.video && !t.image && t.percent == null && !t.queued && !t.error
+    && t.box && (!t.still || t.box.top < 0 || (view && t.box.top + t.box.h > view)));
+  if (away) {
+    await chrome.scripting.executeScript({
+      target: { tabId: tab.id }, world: 'MAIN', args: [ui.tile, jobId],
+      func: (sel, job) => {
+        const tile = [...document.querySelectorAll(sel)].find((t) => t.getAttribute('data-vps-job') === job);
+        tile?.scrollIntoView({ block: 'center', behavior: 'instant' });
+      },
+    }).catch(() => {});
+    await pause(800, 1500);
+    const back = await readAwake(tab, () => jobTiles(tab.id, ui, jobId), null);
+    if (Array.isArray(back)) tiles = back;
+  }
   // A finished clip shows a still and no <video> until the pointer is over
   // it: hovering loads the clip, and its address, into the tile.
   const unplayed = tiles.find((t) => t.clip && t.still && !t.video && t.percent == null
-    && t.box && t.box.w > 0 && t.box.h > 0 && t.box.top >= 0 && t.box.top < 2000);
+    && t.box && t.box.w > 0 && t.box.h > 0 && t.box.top >= 0 && (!view || t.box.top < view));
   if (unplayed) {
     await withDebugger(tab.id, async (target) => {
       await humanMove(target, unplayed.box.left + unplayed.box.w * rand(0.35, 0.65),
