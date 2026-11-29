@@ -552,3 +552,40 @@ def test_a_picture_another_job_already_has_is_not_given_twice(monkeypatch):
 
     assert stored["status"] == "PENDING"
     assert "WRONG_PICTURE" in stored["error_message"]
+
+
+# A clip that fails, whatever the reason, goes to the next account at once.
+
+@pytest.mark.asyncio
+async def test_a_failed_clip_is_tried_on_the_next_account(monkeypatch):
+    moved = []
+    monkeypatch.setattr(processor.accounts, "count", lambda: 3)
+    monkeypatch.setattr(processor.accounts, "rotate",
+                        lambda error, kind=None: moved.append(kind) or 2)
+    controller = processor.WorkerController()
+    job = await jobs.create_video("a clip", ["https://example.com/a.jpg"])
+    job["attempts"] = 1
+
+    await controller._handle_failure(
+        job, "the composer would not take it: SUBMIT_NOT_ACCEPTED: Enter did not send it")
+
+    stored = await jobs.get(job["id"])
+    assert moved == ["video"]
+    assert stored["status"] == "PENDING"
+    assert "account #2" in stored["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_a_clip_already_sent_is_not_sent_again_on_the_next_account(monkeypatch):
+    monkeypatch.setattr(processor.accounts, "count", lambda: 3)
+    monkeypatch.setattr(processor.accounts, "rotate", lambda error, kind=None: 2)
+    controller = processor.WorkerController()
+    job = await jobs.create_video("a clip", ["https://example.com/a.jpg"])
+    job["attempts"] = 1
+    await jobs.set_operation(job["id"], {"ui_submitted": 1.0, "known": []})
+
+    await controller._handle_failure(job, "VIDEO_TIMED_OUT: the clip did not finish in 900s")
+
+    stored = await jobs.get(job["id"])
+    assert stored["status"] == "FAILED"
+    assert "VIDEO_TIMED_OUT" in stored["error_message"] and "account #2" in stored["error_message"]

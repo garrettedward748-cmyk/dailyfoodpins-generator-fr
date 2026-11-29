@@ -445,3 +445,21 @@ def test_a_saved_flow_kit_choice_is_read_as_the_page(isolated):
 def test_an_unknown_image_method_is_refused(isolated):
     with pytest.raises(ValueError):
         accounts.set_image_method("both")
+
+
+def test_a_failed_clip_moves_video_on_and_keeps_images(isolated):
+    # Any clip failure, not just spent credits: the next clip goes to the next
+    # account, and this one rests from video only.
+    signed_in(3)
+    problem = "the composer would not take it: SUBMIT_NOT_ACCEPTED: Enter did not send it"
+    assert accounts.rotate(problem, kind="video") == 2
+    listed = {a["id"]: a for a in accounts.list_accounts()["accounts"]}
+    assert listed[1]["status"] == "ok"          # its images go on
+    assert accounts._video_resting(accounts._load()["accounts"][0])
+
+
+def test_a_signed_out_account_rests_whole_even_for_a_clip(isolated):
+    signed_in(2)
+    assert accounts.rotate("SESSION_EXPIRED", kind="video") == 2
+    listed = {a["id"]: a["status"] for a in accounts.list_accounts()["accounts"]}
+    assert listed[1] == "signed_out"

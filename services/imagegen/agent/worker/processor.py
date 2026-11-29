@@ -1498,6 +1498,31 @@ class WorkerController:
             await jobs.requeue(job_id, error)
             return
 
+        # A clip that failed, whatever the reason: the next account takes it at
+        # once rather than this one trying again, or waiting for a run of three
+        # failures that an image made in between always cut short. A clip
+        # already sent to Flow is not sent again -- that is a second clip paid
+        # for -- so it fails here, and only the clips after it move on.
+        if (job.get("kind") == "video" and accounts.count() > 1
+                and not _about_the_request(lower)):
+            moved = accounts.rotate(error, kind="video")
+            fresh = await jobs.get(job_id) or job
+            try:
+                sent = json.loads(fresh.get("operation_json") or "{}")
+            except (TypeError, ValueError):
+                sent = {}
+            was_sent = isinstance(sent, dict) and bool(sent.get("ui_submitted"))
+            if moved is not None and not was_sent and job["attempts"] < MAX_RETRIES:
+                logger.warning("job %s: clip failed, trying it on account #%d: %s",
+                               job_id[:8], moved, error[:160])
+                await jobs.requeue(job_id, error + f" — trying it on account #{moved}")
+                return
+            if moved is not None:
+                logger.error("job %s FAILED: %s — next clips go to account #%d",
+                             job_id[:8], error[:300], moved)
+                await jobs.fail(job_id, error + f" — the next clips go to account #{moved}")
+                return
+
         if retryable and job["attempts"] < MAX_RETRIES:
             logger.warning(
                 "job %s attempt %d/%d failed, requeueing: %s",
