@@ -589,3 +589,22 @@ async def test_a_clip_already_sent_is_not_sent_again_on_the_next_account(monkeyp
     stored = await jobs.get(job["id"])
     assert stored["status"] == "FAILED"
     assert "VIDEO_TIMED_OUT" in stored["error_message"] and "account #2" in stored["error_message"]
+
+
+@pytest.mark.asyncio
+async def test_unusual_activity_on_a_clip_moves_it_to_the_next_account(monkeypatch):
+    moved = []
+    monkeypatch.setattr(processor.accounts, "count", lambda: 3)
+    monkeypatch.setattr(processor.accounts, "rotate",
+                        lambda error, kind=None: moved.append(kind) or 2)
+    controller = processor.WorkerController()
+    job = await jobs.create_video("a clip", ["https://example.com/a.jpg"])
+    job["attempts"] = 1
+
+    await controller._handle_failure(
+        job, "FLOW_UI_ERROR: PUBLIC_ERROR_UNUSUAL_ACTIVITY: We noticed some unusual activity")
+
+    stored = await jobs.get(job["id"])
+    assert controller._reload_due_at is not None   # the page is still reloaded
+    assert moved == ["video"]
+    assert stored["status"] == "PENDING" and "account #2" in stored["error_message"]

@@ -463,3 +463,10 @@ def test_a_signed_out_account_rests_whole_even_for_a_clip(isolated):
     assert accounts.rotate("SESSION_EXPIRED", kind="video") == 2
     listed = {a["id"]: a["status"] for a in accounts.list_accounts()["accounts"]}
     assert listed[1] == "signed_out"
+
+
+def test_unusual_activity_on_a_clip_rests_only_its_video(isolated):
+    signed_in(2)
+    assert accounts.rotate("PUBLIC_ERROR_UNUSUAL_ACTIVITY", kind="video") == 2
+    first = accounts._load()["accounts"][0]
+    assert first["status"] == "ok" and accounts._video_resting(first)

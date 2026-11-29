@@ -412,8 +412,21 @@ def rotate(problem: str, kind: Optional[str] = None) -> Optional[int]:
     # it, the clip never came back): the next clip goes to the next account at
     # once, and this one rests from video only, for a short while -- its
     # images go on working. Being signed out is the whole account's, below.
-    account_wide = (FLOW_SETUP_MARKER in lower or UNUSUAL_MARKER in lower
-                    or any(m in lower for m in SIGNED_OUT_MARKERS))
+    # Unusual activity on a clip rests its video for as long as it would
+    # rest the account (seen 2026-11-29 on a clip, the images fine).
+    account_wide = (FLOW_SETUP_MARKER in lower or any(m in lower for m in SIGNED_OUT_MARKERS))
+    if kind == "video" and not account_wide and UNUSUAL_MARKER in lower:
+        current["video_until"] = _now() + _unusual_rest_m(data) * 60
+        current["video_reason"] = "Google flagged unusual activity on a clip"
+        for candidate in _others(data, current):
+            if _usable(candidate) and _able(candidate, "video") and _affords(candidate, _clip_cost(data)):
+                data["pending"] = candidate["id"]
+                _save(data)
+                logger.warning("accounts: #%d %s — switching to #%d for video",
+                               current["id"], current["video_reason"], candidate["id"])
+                return candidate["id"]
+        _save(data)
+        return None
     if kind == "video" and not account_wide:
         current["video_until"] = _now() + STUCK_COOLDOWN_M * 60
         current["video_reason"] = "Video failed: " + problem[:120]

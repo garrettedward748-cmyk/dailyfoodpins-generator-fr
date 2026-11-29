@@ -1450,7 +1450,13 @@ class WorkerController:
         # Before that, the Flow tab is reloaded: a fresh page often clears it on
         # the same account, so the retry goes out on a new page session, with
         # one account as much as with several.
-        if accounts.UNUSUAL_MARKER in lower:
+        # A clip refused this way is not tried again on the same account: like
+        # any other failed clip it goes to the next one (below), where Google
+        # has not flagged anything yet. The page is still reloaded.
+        clip_moves_on = job.get("kind") == "video" and accounts.count() > 1
+        if accounts.UNUSUAL_MARKER in lower and clip_moves_on:
+            self.reload_after_unusual_activity()
+        elif accounts.UNUSUAL_MARKER in lower:
             self.reload_after_unusual_activity()
             if accounts.note_unusual_activity() and accounts.rotate(error, kind=job.get("kind")) is not None:
                 logger.warning("job %s: unusual activity again, switching Google account", job_id[:8])
