@@ -154,3 +154,8 @@ def test_a_model_denial_is_not_running_out_of_credits():
     # empty balance stops the job.
     assert video_models.out_of_credits("PUBLIC_ERROR_MODEL_ACCESS_DENIED") is False
     assert video_models.out_of_credits("") is False
+
+
+def test_flows_french_words_for_no_credits_are_recognised():
+    assert video_models.out_of_credits(
+        "FLOW_REFUSED: Crédits insuffisants pour effectuer cette action.") is True

@@ -52,7 +52,9 @@ MAX_ACCOUNTS = int(os.environ.get("MAX_FLOW_ACCOUNTS", "20"))
 
 # Error text that means "this account, not this request": worth moving on for.
 CREDIT_MARKERS = ("no video credits", "credits left", "out of credits", "insufficient credit",
-                  "not enough credit", "user_quota_reached", "credit limit")
+                  "not enough credit", "user_quota_reached", "credit limit",
+                  # Flow in French.
+                  "crédits insuffisants", "pas assez de crédits")
 # Google's words for "slow down", not "empty": RESOURCE_EXHAUSTED, a 429, a
 # per-minute quota. Read as out of credits before, which rested the account for
 # six hours, images and all -- seen on an account with 720 credits left.

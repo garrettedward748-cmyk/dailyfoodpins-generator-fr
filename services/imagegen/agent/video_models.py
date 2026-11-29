@@ -171,4 +171,5 @@ def out_of_credits(error: str) -> bool:
     "Not enough credits to perform this action" (seen 2026-11-29).
     """
     text = str(error or "").upper()
-    return "USER_QUOTA_REACHED" in text or "NOT ENOUGH CREDIT" in text
+    return any(m in text for m in ("USER_QUOTA_REACHED", "NOT ENOUGH CREDIT",
+                                   "CRÉDITS INSUFFISANTS", "PAS ASSEZ DE CRÉDITS"))
