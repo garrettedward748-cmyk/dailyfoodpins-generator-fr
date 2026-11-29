@@ -166,5 +166,9 @@ def out_of_credits(error: str) -> bool:
     Seen on the deployed container as code 8 with
     PUBLIC_ERROR_USER_QUOTA_REACHED. Nothing was generated and nothing was
     charged; retrying only spends captchas until the credits reset.
+
+    Flow's page says it in words behind the (i) that replaces Generate:
+    "Not enough credits to perform this action" (seen 2026-11-29).
     """
-    return "USER_QUOTA_REACHED" in str(error or "").upper()
+    text = str(error or "").upper()
+    return "USER_QUOTA_REACHED" in text or "NOT ENOUGH CREDIT" in text

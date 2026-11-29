@@ -141,6 +141,14 @@ def test_running_out_of_credits_is_recognised():
     ) is True
 
 
+def test_flows_own_words_for_no_credits_are_recognised():
+    # What the composer's (i) says when the account is empty (2026-11-29).
+    assert video_models.out_of_credits(
+        "the composer would not take it: FLOW_REFUSED: Not enough credits to perform "
+        "this action. Try other settings or upgrade for more credits."
+    ) is True
+
+
 def test_a_model_denial_is_not_running_out_of_credits():
     # The two want opposite responses: a denial moves to the next model, an
     # empty balance stops the job.

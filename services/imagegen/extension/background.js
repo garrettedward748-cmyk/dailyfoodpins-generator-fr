@@ -2196,6 +2196,44 @@ async function promptBoxesOnPage(tabId) {
   return out?.result || 'none found';
 }
 
+/**
+ * Why Flow will not generate, when it shows a red (i) where Generate goes.
+ * Seen 2026-11-29: an account out of credits has no Generate button at all,
+ * only that (i), and its words ("Not enough credits to perform this action")
+ * appear only while the pointer is over it. Without them the reel failed as
+ * "Enter did not send it" and the account was never rested. Empty when there
+ * is no such button or it says nothing.
+ */
+async function composerWarning(target, tabId, ui) {
+  const read = (fn, args = []) => chrome.scripting.executeScript({ target: { tabId }, world: 'MAIN', args, func: fn })
+    .then(([out]) => out?.result).catch(() => null);
+  const spot = await read((editorSel) => {
+    const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    const editor = [...document.querySelectorAll(editorSel)].filter(shown).pop();
+    if (!editor) return null;
+    const er = editor.getBoundingClientRect();
+    const icon = /^(info|error|warning|report|error_outline|info_outline)$/;
+    const near = [...document.querySelectorAll('button')].filter((b) => shown(b)
+      && icon.test((b.textContent || '').trim())
+      && Math.abs((b.getBoundingClientRect().top + b.getBoundingClientRect().height / 2) - (er.top + er.height / 2)) < 120);
+    near.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+    const r = near[0]?.getBoundingClientRect();
+    return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
+  }, [ui.editor]);
+  if (!spot) return '';
+  await humanMove(target, spot.x + rand(-2, 2), spot.y + rand(-2, 2));
+  await pause(900, 1500);
+  const said = await read(() => {
+    const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+    return [...document.querySelectorAll('body *')]
+      .filter((e) => shown(e) && ![...e.children].some((c) => (c.textContent || '').trim()))
+      .map((e) => (e.textContent || '').trim().replace(/\s+/g, ' '))
+      .filter((t) => t.length >= 15 && t.length < 300
+        && /credit|crédit|quota|limit|upgrade|not available|indisponible|try again later|réessayez/i.test(t));
+  });
+  return [...new Set(said || [])].slice(0, 3).join(' | ');
+}
+
 async function composerBox(tabId, ui) {
   const [out] = await chrome.scripting.executeScript({
     target: { tabId },
@@ -3867,6 +3905,16 @@ async function uiGenerateImage({
       if (!box?.button && Date.now() > noButtonBy) break;
       await sleep(references.length ? 1000 : 100);
       box = await composerBox(tab.id, ui);
+    }
+    // No Generate, or a disabled one: Flow may be saying why behind its (i).
+    // Out of credits is the account's, not this prompt's -- the agent rests
+    // the account on these words and moves the work on.
+    if (!box?.ready) {
+      const warning = await composerWarning(target, tab.id, ui);
+      if (warning) {
+        await clearComposer(target, tab.id, ui);
+        return { error: `FLOW_REFUSED: ${warning}` };
+      }
     }
     const enterOnly = !box?.button && promptLine(box?.text) === promptLine(prompt);
     if (!box?.ready && !enterOnly) {
