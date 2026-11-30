@@ -255,6 +255,53 @@ describe('reels', () => {
     expect(reel.error).toBeNull();
   });
 
+  it('posting to all on Facebook, each page after the first gets its own words; a retry keeps them', async () => {
+    const { reelId } = seedReel();
+    let refuse = true;
+    const scheduleReel = vi.fn(async (input: { profileId?: number }) => {
+      if (input.profileId === 9 && refuse) throw new Error('queue full');
+      return `FB${input.profileId}`;
+    });
+    let rewrites = 0;
+    const prompt = vi.fn(async (name: string, vars: Record<string, unknown>) =>
+      name === 'reel-caption-variant'
+        ? { content: `Another angle, written for ${String(vars.page)} #${++rewrites} https://never.example` }
+        : { content: 'stew' });
+    const d = deps({ targets: ({ platform }) => (platform === 'facebook' ? [5, 7, 9] : [0]), scheduleReel, prompt: prompt as never });
+
+    await publishReel(getReel(reelId) as ReelView, d);
+    const texts = scheduleReel.mock.calls.map((c) => (c[0] as { text: string }).text);
+    expect(texts[0]).toContain('Hook.');
+    expect(texts[1]).toContain('Another angle');
+    expect(texts[2]).toContain('Another angle');
+    expect(new Set(texts).size).toBe(3);
+    for (const text of texts) expect(text.split(/\r?\n/)[0]).toBe('La recette complète : https://s.com/stew');
+    expect(texts.join(' ')).not.toContain('never.example'); // the model's links are taken out
+    expect(rewrites).toBe(2);
+
+    // The page that failed is sent again with the words written for it, not new ones.
+    const failedText = texts[2];
+    refuse = false;
+    scheduleReel.mockClear();
+    await publishReel(getReel(reelId)!, d);
+    expect(rewrites).toBe(2);
+    expect((scheduleReel.mock.calls[0]![0] as { text: string }).text).toBe(failedText);
+  });
+
+  it('a page whose rewrite fails gets the first page’s words rather than nothing', async () => {
+    const { reelId } = seedReel();
+    const scheduleReel = vi.fn(async (input: { profileId?: number }) => `FB${input.profileId}`);
+    const prompt = vi.fn(async (name: string) => {
+      if (name === 'reel-caption-variant') throw new Error('model down');
+      return { content: 'stew' };
+    });
+    const d = deps({ targets: ({ platform }) => (platform === 'facebook' ? [5, 7] : [0]), scheduleReel, prompt: prompt as never });
+    await publishReel(getReel(reelId) as ReelView, d);
+    const texts = scheduleReel.mock.calls.map((c) => (c[0] as { text: string }).text);
+    expect(texts).toHaveLength(2);
+    expect(texts[1]).toBe(texts[0]);
+  });
+
   /**
    * With the real account logic, not a stub. A reel with no run moves the
    * turn every time it asks for its accounts, so asking again on a retry once

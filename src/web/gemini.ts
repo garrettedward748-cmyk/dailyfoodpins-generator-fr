@@ -30,7 +30,7 @@ export const GEMINI_STAGES: GeminiStage[] = [
   {
     title: 'Social posts',
     about: 'Pin descriptions, Facebook and Instagram posts, reel and collage captions, board picks.',
-    prompts: ['pin-description', 'pick-board', 'facebook-post', 'instagram-post', 'reel-caption', 'collage-caption', 'comment-keyword'],
+    prompts: ['pin-description', 'pick-board', 'facebook-post', 'instagram-post', 'reel-caption', 'reel-caption-variant', 'collage-caption', 'comment-keyword'],
   },
   {
     title: 'Recipe and article',

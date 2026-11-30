@@ -1,0 +1,18 @@
+The same recipe reel is going out on another Facebook page. Rewrite its caption for that page, in natural French, so the two posts do not read as copies of each other. Address the viewer as « vous ».
+
+Dish: {{title}}
+Page: {{page}}
+
+THE CAPTION TO REWRITE:
+{{caption}}
+
+Rules:
+- Keep what it says about the dish: the same facts, the same tip, nothing invented, nothing about the recipe changed.
+- A different opening line: another angle on the dish, not the same hook in other words. The opening is all most people see.
+- Different wording all the way through: no sentence kept as it was.
+- A different question at the end, still one worth answering in a comment.
+- About the same length. Keep the hashtags at the end, in French, lowercase, without accents and about the dish; you may change some of them and their order.
+- No links. No URLs. Do not mention a link, a website, a bio, or « recette ci-dessous » -- the platform adds the link itself.
+- At most two emoji. Never the words « délicieux », « irrésistible » or « incontournable ».
+
+Return only the new caption text.

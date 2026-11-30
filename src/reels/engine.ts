@@ -61,7 +61,7 @@ import { planProcess, planReel, PROCESS_SHOTS, type SourceRole } from './plan.js
 import { filmPending } from './film.js';
 import { assembleMixedReel, assembleProcessReel, assembleReel, hookFromTitle, lastFrame, normalizeForSocial, type MixedReelInput, type WordTiming } from './assemble.js';
 import { fetchWordTimings } from './word-timings.js';
-import { allMusicUrls, isDidYouKnowSeed, isFinishedSeed, isLocalMusicLine, isMixedSeed, localMusicPath, type MixedSeed, type ReelSeed } from './compose.js';
+import { allMusicUrls, isDidYouKnowSeed, isFinishedSeed, isLocalMusicLine, isMixedSeed, localMusicPath, withoutLinks, type MixedSeed, type ReelSeed } from './compose.js';
 import { composeWithRecipe, facebookPost, pickCommentKeyword, parseFacebookLinkMode, parseRecipeInPost, recipeCandidates, recipePostText, type FacebookLinkMode, type RecipeInPost } from './recipe-text.js';
 import { withGeminiChat } from '../llm/gemini.js';
 
@@ -1500,7 +1500,7 @@ async function publishThroughBuffer(
   // back to rotation would never retry the account that failed.
   const network = async (
     platform: ChannelName,
-    send: (profileId: number | undefined, onPage: (page: string) => void) => Promise<string | null>,
+    send: (profileId: number | undefined, onPage: (page: string) => void, index: number) => Promise<string | null>,
   ) => {
     let ids = channels.targets?.[platform];
     if (!ids) {
@@ -1511,15 +1511,45 @@ async function publishThroughBuffer(
     }
     for (const [i, id] of ids.entries()) {
       const key = channelKey(platform, i === 0 ? null : id);
-      await attempt(key, (onPage) => send(id > 0 ? id : undefined, onPage));
+      await attempt(key, (onPage) => send(id > 0 ? id : undefined, onPage, i));
       if (i === 0 && channels[key]?.status === 'off') return;
     }
   };
 
-  await network('facebook', async (profileId, onPage) => {
+  // A reel posted to several Facebook pages: the first takes the caption as
+  // written, every other its own rewrite of it -- another opening, other
+  // words, another question -- so the pages do not read as copies of one
+  // another. Kept on the reel, so a retry sends the same words it wrote.
+  const captionForPage = async (index: number, profileId: number | undefined): Promise<string> => {
+    if (index === 0 || !fbShaped || !captionFor('facebook')) return text;
+    const key = String(profileId ?? index);
+    let body = channels.captions?.[key];
+    if (!body) {
+      try {
+        const label = (profileId ? getProfile(profileId)?.label : '') || `page ${index + 1}`;
+        const answer = await deps.prompt('reel-caption-variant', { title, page: label, caption: fbBody });
+        body = withoutLinks(answer.content).trim();
+      } catch (err) {
+        log.warn(`reel ${reel.id}: no caption of its own for Facebook page ${key}, the first page's is used — ${errorMessage(err)}`);
+      }
+      if (!body) return text;
+      channels.captions = { ...(channels.captions ?? {}), [key]: body };
+      save();
+    }
+    return facebookPost({
+      body,
+      recipe: recipePostText(runId, cfg.facebookRecipe ?? 'none'),
+      postUrl: reel.post_url,
+      link: cfg.facebookLink ?? 'text',
+      keyword: fbKeyword,
+    }).text;
+  };
+
+  await network('facebook', async (profileId, onPage, index) => {
     // No Facebook page takes this site's reels: it is made for the others only.
     if (!page) return null;
-    const id = await deps.scheduleReel({ siteId, runId, text, videoUrl, profileId: profileId ?? pageProfile, firstComment: facebook.firstComment, title, onPage });
+    const pageText = await captionForPage(index, profileId);
+    const id = await deps.scheduleReel({ siteId, runId, text: pageText, videoUrl, profileId: profileId ?? pageProfile, firstComment: facebook.firstComment, title, onPage });
     if (id) markFbPageUsed(page.id); // null: the account is switched off, nothing was sent
     return id;
   });
@@ -1632,6 +1662,8 @@ export type ReelChannels = Partial<Record<ChannelKey, ChannelState>> & {
   recipePage?: boolean;
   /** The accounts each network goes to, by profile id (0: the run's own), fixed at the first publish. */
   targets?: Partial<Record<ChannelName, number[]>>;
+  /** Facebook pages after the first: the caption rewritten for each, by profile id. */
+  captions?: Record<string, string>;
 };
 
 export const channelKey = (name: ChannelName, profileId: number | null): ChannelKey =>

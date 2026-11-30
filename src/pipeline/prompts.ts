@@ -126,6 +126,7 @@ export const PROMPT_MODELS: Record<string, { model: string; format: 'json' | nul
   'pick-board': { model: 'gpt-oss:120b', format: null },
   'repair-json': { model: 'gpt-oss:120b', format: null },
   'reel-caption': { model: 'gpt-oss:120b', format: null },
+  'reel-caption-variant': { model: 'gpt-oss:120b', format: null },
   'reel-plan': { model: 'gpt-oss:120b', format: 'json' },
   'reel-steps': { model: 'gpt-oss:120b', format: 'json' },
   'reel-process': { model: 'gpt-oss:120b', format: 'json' },
