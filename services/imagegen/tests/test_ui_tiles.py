@@ -60,7 +60,7 @@ class Tiles(FlowClient):
         self.events.append(f"submit {options.get('jobId')}")
         return dict(self._submit)
 
-    async def ui_job_tiles(self, job_id):
+    async def ui_job_tiles(self, job_id, video=False):
         states = self._tiles.get(job_id) or [None]
         state = states.pop(0) if len(states) > 1 else states[0]
         self.events.append(f"look {job_id}")

@@ -3608,7 +3608,18 @@ async function jobTiles(tabId, ui, jobId) {
             still = [...tile.querySelectorAll('img')].find((i) => (i.currentSrc || i.src)
               && i.getBoundingClientRect().width >= 120);
           }
+          // A picture as big as the tile, whatever Flow calls its parts: a
+          // finished clip has shown as nothing else ("tiles [None]" with the
+          // clip made, 2026-11-30), and it is what the pointer goes over.
+          const big = !pct && [...tile.querySelectorAll('img')].find((i) => (i.currentSrc || i.src)
+            && i.getBoundingClientRect().width >= 120);
+          // What the tile is made of, for the error when its clip is not had.
+          const shape = [...new Set([...tile.querySelectorAll('*')].map((e) => e.tagName.toLowerCase())
+            .filter((t) => t.includes('-')))].slice(0, 6).join(',')
+            + ` img=${tile.querySelectorAll('img').length} video=${tile.querySelectorAll('video').length}`;
           return {
+            shape,
+            big: big ? (big.currentSrc || big.src) : null,
             percent: pct ? parseInt(pct.textContent, 10) : null,
             clip: !!clip || !!tile.querySelector('video'),
             still: still ? (still.currentSrc || still.src) : null,
@@ -4106,7 +4117,7 @@ async function uiTileImage({ src = '' } = {}) {
  * more -- a reload, or Flow drawing its grid anew -- so the agent knows to look
  * for the result another way.
  */
-async function uiJobTiles({ jobId = '', selectors = null } = {}) {
+async function uiJobTiles({ jobId = '', selectors = null, video = false } = {}) {
   const tab = await composerTab();
   if (!tab) return { error: 'NO_FLOW_TAB' };
   const ui = uiSelectors(selectors);
@@ -4136,7 +4147,10 @@ async function uiJobTiles({ jobId = '', selectors = null } = {}) {
   }
   // A finished clip shows a still and no <video> until the pointer is over
   // it: hovering loads the clip, and its address, into the tile.
-  const unplayed = tiles.find((t) => t.clip && t.still && !t.video && t.percent == null
+  // For a clip's job, any finished tile showing a picture is hovered, not
+  // only one Flow drew as a clip tile: its parts have been renamed before.
+  const unplayed = tiles.find((t) => !t.video && t.percent == null && !t.error
+    && (t.clip ? t.still : video && (t.still || t.image || t.big))
     && t.box && t.box.w > 0 && t.box.h > 0 && t.box.top >= 0 && (!view || t.box.top < view));
   if (unplayed) {
     await withDebugger(tab.id, async (target) => {

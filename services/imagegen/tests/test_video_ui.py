@@ -130,7 +130,7 @@ def test_a_clip_is_read_off_flows_answer_after_its_submit(monkeypatch):
         def __init__(self):
             self._watching = 1
 
-        async def ui_job_tiles(self, job_id):
+        async def ui_job_tiles(self, job_id, video=False):
             return {"found": True, "tiles": [{"clip": True, "still": "https://flow.google.com/asb/x",
                                                "video": None, "percent": None, "ids": []}],
                     "videos": [{"url": old, "at": 500}, {"url": url, "at": 2000}]}
@@ -209,3 +209,36 @@ def test_a_clip_the_browser_may_not_read_is_downloaded_with_its_cookies(monkeypa
     assert got["src"] == src and got["cookies"][0]["name"] == "SID" and got["ua"] == "UA"
     assert answer["video_url"] == "data:video/mp4;base64,BBBB"
     assert answer["media_id"] == "ab12cd34-0000-4000-8000-000000000004"
+
+
+def test_a_clip_tile_showing_only_a_picture_is_hovered_and_described(monkeypatch):
+    # Seen 2026-11-30: the clip finished, its tile read "[None]" for 900s.
+    # The extension is told the job is a clip (so it hovers a plain picture),
+    # and the timeout says what the tile was made of.
+    from agent.services import flow_client as fc
+
+    asked = []
+
+    class Client(fc.FlowClient):
+        def __init__(self):
+            self._watching = 1
+
+        async def ui_job_tiles(self, job_id, video=False):
+            asked.append(video)
+            return {"found": True, "videos": [], "tiles": [{
+                "clip": False, "still": None, "video": None, "image": None, "percent": None,
+                "big": "https://flow.google.com/asb/thumb", "shape": "flow-media-tile img=1 video=0",
+                "ids": []}]}
+
+        async def _tile_clip(self, src):
+            return None
+
+        async def _video_from_ids(self, ids):
+            return None
+
+    monkeypatch.setattr(fc, "UI_POLL_S", 0)
+    monkeypatch.setattr(fc, "UI_MAX_WAIT_S", 0.05)
+    answer = asyncio.run(Client()._watch_tiles("job-1", "video", "P", {"submittedAt": 1}, set(), 0.05))
+    assert asked and all(asked)
+    assert "VIDEO_TIMED_OUT" in answer["error"]
+    assert "['picture']" in answer["error"] and "flow-media-tile" in answer["error"]

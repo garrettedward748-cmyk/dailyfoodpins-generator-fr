@@ -1269,9 +1269,9 @@ class FlowClient:
                 return found
             await asyncio.sleep(VIDEO_FIND_EVERY_S)
 
-    async def ui_job_tiles(self, job_id: str) -> dict:
-        out = await self._send_ui("ui_job_tiles", {"jobId": job_id, "selectors": ui_selectors()},
-                                  timeout=30)
+    async def ui_job_tiles(self, job_id: str, video: bool = False) -> dict:
+        out = await self._send_ui("ui_job_tiles", {"jobId": job_id, "selectors": ui_selectors(),
+                                                   "video": video}, timeout=30)
         return out if isinstance(out, dict) else {"error": str(out)}
 
     @staticmethod
@@ -1331,7 +1331,7 @@ class FlowClient:
             if now - self.__dict__.get("_last_clip_rpc", 0.0) < 120:
                 return None
             self._last_clip_rpc = now
-            found = _UUID_RE.findall(" ".join(str(tile.get(k) or "") for k in ("video", "still", "poster")))
+            found = _UUID_RE.findall(" ".join(str(tile.get(k) or "") for k in ("video", "still", "poster", "image", "big")))
             ordered = [m.lower() for m in found] + sorted(i for i in ids if i not in found)
             return await self._video_from_ids(list(dict.fromkeys(ordered))[:4])
         src = tile.get("image") or ""
@@ -1361,7 +1361,7 @@ class FlowClient:
         while time.monotonic() < deadline:
             await asyncio.sleep(UI_POLL_S)
             looks += 1
-            state = await self.ui_job_tiles(job_id)
+            state = await self.ui_job_tiles(job_id, video=kind == "video")
             if state.get("error"):
                 if looks % 30 == 0:
                     logger.warning("Flow UI: job %s: the page did not answer (%s)", job_id[:8],
@@ -1419,7 +1419,8 @@ class FlowClient:
                     logger.info("Flow UI: job %s's clip read off Flow's answer", job_id[:8])
                     return {"status": 200, "media_id": media_id, "video_url": url}
 
-            done = [t for t in tiles if t.get("image") or t.get("video") or t.get("still")]
+            done = [t for t in tiles if t.get("image") or t.get("video") or t.get("still")
+                    or (kind == "video" and t.get("big"))]
             for tile in done:
                 result = await self._tile_result(kind, tile, ids)
                 if result:
@@ -1443,9 +1444,13 @@ class FlowClient:
                     return {"error": "SILENT_FAILURE: this prompt's tiles went blank with no word "
                                      "from Flow; the tab is reloaded before the next prompt"}
             if kind == "video":
-                self._last_tiles = str([t.get("percent") if t.get("percent") is not None else
-                                        ("clip" if t.get("video") else "still" if t.get("still") else None)
-                                        for t in tiles])
+                # What each tile showed, and what it was made of: the next
+                # "clip finished but no address" then says what Flow drew.
+                self._last_tiles = str([
+                    t.get("percent") if t.get("percent") is not None else
+                    ("clip" if t.get("video") else "still" if t.get("still") else
+                     "picture" if t.get("image") or t.get("big") else None)
+                    for t in tiles]) + "".join(f" <{t.get('shape')}>" for t in tiles if t.get("shape"))
             if looks % 15 == 0:
                 logger.info("Flow UI: job %s waiting -- %d tile(s), %s", job_id[:8], len(tiles),
                             [t.get("percent") if t.get("percent") is not None else
