@@ -1419,6 +1419,30 @@ class FlowClient:
                     logger.info("Flow UI: job %s's clip read off Flow's answer", job_id[:8])
                     return {"status": 200, "media_id": media_id, "video_url": url}
 
+            if kind == "video" and known and tiles and all(
+                    not t.get("clip") and not t.get("video") and t.get("percent") is None
+                    and not t.get("queued") for t in tiles):
+                # Every tile this clip holds is an idle picture: one the prompt
+                # uploaded, claimed before the clip's own tile showed, and the
+                # clip -- made and paid for -- was never watched. It is the new
+                # media in the project, while no other prompt of it is out.
+                if self._clip_note == "no finished clip tile was seen":
+                    self._clip_note = ("this prompt's only tile was a picture, not its clip; "
+                                       "the clip was looked for in the project")
+                now_m = time.monotonic()
+                if (now_m - self.__dict__.get("_last_clip_listing", 0.0) >= 30
+                        and self._watched_projects.get(project_id, 0) <= 1):
+                    self._last_clip_listing = now_m
+                    listing = await self.project_titles(project_id)
+                    fresh = [m for m in listing.get("titles") or {}
+                             if m.lower() not in known and m.lower() not in ids]
+                    if fresh:
+                        found = await self._video_from_ids(fresh[:4])
+                        if found:
+                            logger.info("Flow UI: job %s's clip found in the project (its tile "
+                                        "was a picture)", job_id[:8])
+                            return found
+
             done = [t for t in tiles if t.get("image") or t.get("video") or t.get("still")
                     or (kind == "video" and t.get("big"))]
             for tile in done:

@@ -3444,12 +3444,12 @@ async function markTilesSeen(tabId, ui) {
 }
 
 /** Give the tiles that appeared since markTilesSeen to `jobId`. Answers how many. */
-async function claimNewTiles(tabId, ui, jobId) {
+async function claimNewTiles(tabId, ui, jobId, video = false) {
   const [out] = await chrome.scripting.executeScript({
     target: { tabId },
     world: 'MAIN',
-    args: [ui.tile, jobId],
-    func: (sel, job) => {
+    args: [ui.tile, jobId, video],
+    func: (sel, job, clip) => {
       // Still working, too: a finished tile Flow re-rendered is new to the
       // page but not this prompt's; a new one starts as a placeholder -- a
       // percent, a queue note, or nothing in it yet (a clip's may show its
@@ -3507,6 +3507,13 @@ async function claimNewTiles(tabId, ui, jobId) {
           t.setAttribute('data-vps-seen', '1');
           continue;
         }
+        // A clip's prompt: a picture tile showing no percent is not its clip
+        // but a picture the prompt uploaded, drawn into the grid a moment
+        // after the submit. Claimed, it was the only tile watched, and the
+        // clip -- made and paid for -- timed out unseen ("tiles ['picture']
+        // <flow-image-tile ... img=1 video=0>", 2026-11-30).
+        if (clip && t.querySelector('flow-image-tile') && !t.querySelector('flow-video-tile, video')
+            && !working(t)) continue;
         if (!late(t) && (working(t) || !filled(t))) fresh.push([t, ids]);
       }
       fresh.forEach(([t, ids]) => {
@@ -3811,7 +3818,7 @@ async function uiGenerateImage({
     if (jobId) {
       uiStep('marking this prompt\'s tiles');
       await waitUntil(async () => {
-        tiles += await claimNewTiles(tab.id, ui, jobId);
+        tiles += await claimNewTiles(tab.id, ui, jobId, video);
         return tiles > 0;
       }, 20000, 500);
     }

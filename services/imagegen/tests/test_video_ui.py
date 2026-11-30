@@ -242,3 +242,43 @@ def test_a_clip_tile_showing_only_a_picture_is_hovered_and_described(monkeypatch
     assert asked and all(asked)
     assert "VIDEO_TIMED_OUT" in answer["error"]
     assert "['picture']" in answer["error"] and "flow-media-tile" in answer["error"]
+
+
+def test_a_clip_whose_only_tile_is_an_uploaded_picture_is_found_in_the_project(monkeypatch):
+    # Seen 2026-11-30: "tiles ['picture'] <flow-image-tile ... img=1 video=0>" --
+    # the prompt's uploaded picture was claimed, the clip's tile never was.
+    from agent.services import flow_client as fc
+
+    clip_id = "ab12cd34-0000-4000-8000-0000000000c1"
+    tried = []
+
+    class Client(fc.FlowClient):
+        def __init__(self):
+            self._watching = 1
+            self._watched_projects = {"P": 1}
+
+        async def ui_job_tiles(self, job_id, video=False):
+            return {"found": True, "videos": [], "tiles": [{
+                "clip": False, "still": None, "video": None, "image": None, "percent": None,
+                "big": "https://flow.google.com/asb/ref", "shape": "flow-image-tile img=1 video=0",
+                "ids": ["ab12cd34-0000-4000-8000-0000000000aa"]}]}
+
+        async def project_titles(self, project_id):
+            return {"titles": {"ab12cd34-0000-4000-8000-000000000001": "old",
+                               "ab12cd34-0000-4000-8000-0000000000aa": "the upload",
+                               clip_id: "the clip"}}
+
+        async def _tile_clip(self, src):
+            return None
+
+        async def _video_from_ids(self, ids):
+            tried.append(list(ids))
+            if clip_id in ids:
+                return {"status": 200, "media_id": clip_id, "video_url": "https://v/" + clip_id}
+            return None
+
+    monkeypatch.setattr(fc, "UI_POLL_S", 0)
+    answer = asyncio.run(Client()._watch_tiles(
+        "job-1", "video", "P", {"submittedAt": 1}, {"ab12cd34-0000-4000-8000-000000000001"}, 5))
+    assert answer["media_id"] == clip_id
+    assert tried[0] == [clip_id]
