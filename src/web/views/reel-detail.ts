@@ -224,6 +224,13 @@ export function reelDetailPage(
       ${fact('Presenter', presenter ? presenter.name : null)}
       ${fact('Scenes', reelStructureName((reel as { reel_structure_id?: number | null }).reel_structure_id))}
       ${fact('Caption', reel.caption ? html`<pre>${reel.caption}</pre>` : null)}
+      ${Object.entries(channels.captions ?? {}).map(([key, body]) => {
+        // Each Facebook page after the first got its own rewrite; shown so
+        // whoever compares two pages can see what each was sent.
+        const profile = Number(key) > 0 ? getProfile(Number(key)) : undefined;
+        const name = profile ? profile.channel_name || profile.label : `page ${Number(key) + 1}`;
+        return fact(`Caption on ${name}`, html`<pre>${body}</pre>`);
+      })}
       ${fact(
         'Article',
         reel.post_url ? html`<a href="${reel.post_url}" rel="noreferrer">${reel.post_url}</a>` : null,
