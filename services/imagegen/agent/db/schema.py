@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS job (
 );
 
 CREATE INDEX IF NOT EXISTS idx_job_status ON job(status, created_at);
+-- The watchdog reads the newest finished jobs every 30 seconds, and a job
+-- is looked up by its Flow media id for every picture. Without these each
+-- read went through the whole table -- clips stored in it as data included --
+-- and kept the database busy enough that the platform's polls timed out.
+CREATE INDEX IF NOT EXISTS idx_job_updated ON job(updated_at);
+CREATE INDEX IF NOT EXISTS idx_job_media ON job(media_id);
 """
 
 

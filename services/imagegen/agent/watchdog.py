@@ -62,6 +62,7 @@ FAILURE_THRESHOLD = int(os.environ.get("WATCHDOG_FAILURE_THRESHOLD", "5"))
 CIRCUIT_WINDOW_S = int(os.environ.get("WATCHDOG_CIRCUIT_WINDOW", "1800"))
 
 CHECK_INTERVAL_S = int(os.environ.get("WATCHDOG_INTERVAL", "30"))
+PRUNE_EVERY_S = 3600
 
 # Print the Flow tab's state every Nth watchdog cycle. Two cycles is a minute,
 # which is fine against a close that waits two.
@@ -334,9 +335,22 @@ async def run(controller, interval: int = CHECK_INTERVAL_S):
         "Watchdog running (grace=%ds, failure threshold=%d)",
         DISCONNECT_GRACE_S, FAILURE_THRESHOLD,
     )
+    pruned_at = 0.0
     while True:
         try:
             await asyncio.sleep(interval)
+
+            # Once at start and then hourly: clips kept as data and old jobs
+            # out of the table, so reading it stays cheap.
+            if time.monotonic() - pruned_at > PRUNE_EVERY_S:
+                pruned_at = time.monotonic()
+                try:
+                    dropped, deleted = await jobs.prune()
+                    if dropped or deleted:
+                        logger.info("Pruned the job table: %d clip(s) dropped as data, "
+                                    "%d old job(s) deleted", dropped, deleted)
+                except Exception as e:  # noqa: BLE001 - housekeeping must never stop the watchdog
+                    logger.warning("Pruning the job table failed: %s", e)
 
             # Before the checks below, not after: they each `continue` on a
             # fault, and a fault is exactly when knowing the tab state matters.

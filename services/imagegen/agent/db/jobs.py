@@ -317,7 +317,10 @@ async def recent_finished(limit: int = 10, within_seconds: int = 0) -> list[dict
     whole history.
     """
     db = await get_db()
-    sql = """SELECT * FROM job WHERE status IN ('COMPLETED', 'FAILED')"""
+    # Not output_url: a clip read off its tile is stored there as data, megabytes
+    # each, and every finished one was read on every look.
+    sql = """SELECT id, prompt, kind, status, media_id, error_message, attempts, created_at, updated_at
+             FROM job INDEXED BY idx_job_updated WHERE status IN ('COMPLETED', 'FAILED')"""
     params: list = []
     if within_seconds > 0:
         sql += " AND updated_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)"
@@ -328,3 +331,33 @@ async def recent_finished(limit: int = 10, within_seconds: int = 0) -> list[dict
     async with db.execute(sql, tuple(params)) as cursor:
         rows = await cursor.fetchall()
     return [dict(r) for r in rows]
+
+
+#: How long a clip stays in its job as data after it was made. The platform
+#: takes it into its own media within minutes of COMPLETED; past this it only
+#: weighs on the table.
+CLIP_DATA_KEEP_HOURS = 6
+#: Finished jobs older than this are deleted: nothing asks about them any more.
+FINISHED_KEEP_DAYS = 14
+
+
+async def prune(clip_hours: float = CLIP_DATA_KEEP_HOURS, keep_days: float = FINISHED_KEEP_DAYS) -> tuple[int, int]:
+    """Drop clips kept as data past `clip_hours`, and finished jobs past `keep_days`.
+
+    The table was never pruned: every clip read off its tile stayed in it as a
+    few megabytes of base64, for ever. Returns (clips dropped, jobs deleted).
+    """
+    db = await get_db()
+    cur = await db.execute(
+        """UPDATE job SET output_url = NULL
+           WHERE status = 'COMPLETED' AND output_url LIKE 'data:%'
+             AND updated_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)""",
+        (f"-{int(clip_hours * 3600)} seconds",))
+    dropped = cur.rowcount
+    cur = await db.execute(
+        """DELETE FROM job WHERE status IN ('COMPLETED', 'FAILED')
+             AND updated_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?)""",
+        (f"-{int(keep_days * 86400)} seconds",))
+    deleted = cur.rowcount
+    await db.commit()
+    return dropped, deleted

@@ -378,3 +378,38 @@ def test_failing_the_pending_jobs_of_a_kind_leaves_the_others():
     # the image is untouched and still claimable
     claimed = asyncio.run(jobs.claim_pending(5))
     assert [c["kind"] for c in claimed] == ["image"]
+
+
+def _age(job_id: str, hours: float) -> None:
+    async def run():
+        db = await schema.get_db()
+        await db.execute("UPDATE job SET updated_at = strftime('%Y-%m-%dT%H:%M:%SZ', 'now', ?) "
+                         "WHERE id = ?", (f"-{int(hours * 3600)} seconds", job_id))
+        await db.commit()
+    asyncio.run(run())
+
+
+def test_pruning_drops_old_clip_data_and_old_jobs_only():
+    # Clips were kept as megabytes of base64 for ever and made every read slow.
+    old_clip = asyncio.run(jobs.create("old clip"))
+    asyncio.run(jobs.complete(old_clip["id"], "c1", "data:video/mp4;base64,AAAA"))
+    _age(old_clip["id"], 7)
+    new_clip = asyncio.run(jobs.create("new clip"))
+    asyncio.run(jobs.complete(new_clip["id"], "c2", "data:video/mp4;base64,BBBB"))
+    picture = asyncio.run(jobs.create("picture"))
+    asyncio.run(jobs.complete(picture["id"], "p1", "https://cdn/a.webp"))
+    _age(picture["id"], 7)
+    ancient = asyncio.run(jobs.create("ancient"))
+    asyncio.run(jobs.fail(ancient["id"], "boom"))
+    _age(ancient["id"], 15 * 24)
+    waiting = asyncio.run(jobs.create("waiting"))
+    _age(waiting["id"], 15 * 24)
+
+    assert asyncio.run(jobs.prune()) == (1, 1)
+
+    get = lambda j: asyncio.run(jobs.get(j["id"]))
+    assert get(old_clip)["output_url"] is None and get(old_clip)["status"] == "COMPLETED"
+    assert get(new_clip)["output_url"].startswith("data:video/")
+    assert get(picture)["output_url"] == "https://cdn/a.webp"
+    assert get(ancient) is None
+    assert get(waiting) is not None       # never a job still in line
