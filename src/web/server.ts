@@ -3216,7 +3216,7 @@ export function buildServer(
     return fetch(`${base}${path}`, {
       ...init,
       headers: { 'X-API-Key': settings.get('image_api_key'), 'Content-Type': 'application/json', ...(init.headers ?? {}) },
-      signal: AbortSignal.timeout(30_000),
+      signal: init.signal ?? AbortSignal.timeout(30_000),
     });
   };
 
@@ -3224,6 +3224,21 @@ export function buildServer(
     const body = (await response.json().catch(() => ({}))) as { detail?: string };
     return body.detail || `HTTP ${response.status}`;
   };
+
+  // Muse's page as the server's Chrome has it, as JSON. A diagnostic for
+  // writing and mending the Muse clip driver; nothing is typed or sent.
+  app.get('/settings/google/muse-scan', async (request, reply) => {
+    const q = request.query as { url?: string; html?: string };
+    const params = new URLSearchParams();
+    if (q.url) params.set('url', String(q.url));
+    if (q.html) params.set('html', 'true');
+    try {
+      const response = await imageService(`/flow/muse-scan?${params}`, { signal: AbortSignal.timeout(150_000) });
+      reply.code(response.status).type('application/json').send(await response.text());
+    } catch (error) {
+      reply.code(502).send({ error: error instanceof Error ? error.message : String(error) });
+    }
+  });
 
   app.get('/settings/google', async (request, reply) => {
     let view: Parameters<typeof googleAccountsPage>[0];

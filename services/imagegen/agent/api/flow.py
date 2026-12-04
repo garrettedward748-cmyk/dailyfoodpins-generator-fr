@@ -64,6 +64,15 @@ async def ui_scan(project_id: str | None = None) -> dict:
     return await get_flow_client().scan_flow_ui(project_id)
 
 
+@router.get("/muse-scan")
+async def muse_scan(url: str | None = None, html: bool = False) -> dict:
+    """Muse's page, read off the server's Chrome, so its driver is written
+    against the real thing. Read-only: nothing is typed or sent."""
+    chrome.hold_manually()
+    await chrome.ensure_running("a Muse scan was asked for")
+    return await get_flow_client().muse_scan(url, html)
+
+
 @router.post("/chrome/start")
 async def chrome_start() -> dict:
     """Bring Chrome up and pin it there for a while.

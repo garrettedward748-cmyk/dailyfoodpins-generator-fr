@@ -602,6 +602,8 @@ function connectToAgent() {
         sendToAgent({ id: msg.id, result: await createFlowProject() });
       } else if (msg.method === 'google_login') {
         sendToAgent({ id: msg.id, result: await googleLoginStep(msg.params || {}) });
+      } else if (msg.method === 'muse_scan') {
+        sendToAgent({ id: msg.id, result: await museScan(msg.params || {}) });
       } else if (msg.method === 'scan_flow_ui') {
         sendToAgent({ id: msg.id, result: await scanFlowUi(msg.params || {}) });
       } else if (msg.method === 'api_request') {
@@ -4880,5 +4882,104 @@ async function createFlowProject() {
     return { ok: true, projectId: id };
   } catch (e) {
     return { error: String(e?.message || e) };
+  }
+}
+
+// ─── Muse (muse.ai, Meta) ───────────────────────────────────
+//
+// A second place reel clips can be made: Meta's Muse agent, which answers a
+// chat message with a short vertical MP4. Driven the same way Flow is, through
+// its own page in this Chrome, which a person signs in to once.
+//
+// museScan is the first piece: a read-only look at the signed-in page, so the
+// driver is written against Muse's real markup rather than a guess. Nothing is
+// typed and nothing is sent.
+
+const MUSE_HOME = 'https://muse.ai/';
+
+async function museTab({ open = true, url = MUSE_HOME } = {}) {
+  const tabs = await chrome.tabs.query({ url: ['https://muse.ai/*', 'https://*.muse.ai/*'] });
+  let tab = tabs.find((t) => !t.discarded) || tabs[0];
+  if (tab?.discarded) tab = await chrome.tabs.reload(tab.id).then(() => chrome.tabs.get(tab.id)).catch(() => null);
+  if (!tab && open) tab = await chrome.tabs.create({ url, active: false });
+  if (!tab) return null;
+  return waitForTab(tab.id, (t) => t.status === 'complete', 30000);
+}
+
+async function museScan({ url = null, html = false } = {}) {
+  try {
+    let tab = await museTab({ url: url || MUSE_HOME });
+    if (!tab) return { error: 'MUSE_TAB: Muse did not open' };
+    if (url && tab.url !== url) {
+      await chrome.tabs.update(tab.id, { url });
+      tab = await waitForTab(tab.id, (t) => t.status === 'complete', 30000);
+    }
+    await sleep(3000); // its app draws after "complete"
+    const [res] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      args: [SCAN_ATTRS.concat(['href', 'src', 'accept', 'class', 'aria-hidden', 'data-pressed']), html],
+      func: (attrNames, wantHtml) => {
+        const pathOf = (el) => {
+          const parts = [];
+          let node = el;
+          while (node && node.nodeType === 1 && parts.length < 7) {
+            let part = node.tagName.toLowerCase();
+            const testid = node.getAttribute('data-testid');
+            const label = node.getAttribute('aria-label');
+            if (node.id) { parts.unshift('#' + node.id); break; }
+            if (testid) part += `[data-testid="${testid}"]`;
+            else if (label) part += `[aria-label="${label.slice(0, 40)}"]`;
+            else if (node.parentElement) {
+              const kin = [...node.parentElement.children].filter((c) => c.tagName === node.tagName);
+              if (kin.length > 1) part += `:nth-of-type(${kin.indexOf(node) + 1})`;
+            }
+            parts.unshift(part);
+            node = node.parentElement;
+          }
+          return parts.join(' > ');
+        };
+        const describe = (el) => {
+          const attrs = {};
+          for (const name of attrNames) {
+            const v = el.getAttribute && el.getAttribute(name);
+            if (v !== null && v !== undefined && v !== '') attrs[name] = String(v).slice(0, 160);
+          }
+          const b = el.getBoundingClientRect();
+          return {
+            tag: el.tagName.toLowerCase(),
+            text: (el.innerText || el.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 100),
+            attrs,
+            visible: b.width > 0 && b.height > 0,
+            box: [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)],
+            path: pathOf(el),
+          };
+        };
+        const all = (sel) => [...document.querySelectorAll(sel)];
+        const controls = all('button, a[href], [role="button"], [role="menuitem"], [role="link"]')
+          .filter((el) => { const b = el.getBoundingClientRect(); return b.width > 0 && b.height > 0; })
+          .slice(0, 120).map(describe);
+        const inputs = all('textarea, input, [contenteditable="true"], [contenteditable=""], [role="textbox"]').map(describe);
+        const videos = all('video').map((v) => ({ ...describe(v),
+          src: (v.currentSrc || v.src || '').slice(0, 300),
+          sources: [...v.querySelectorAll('source')].map((s) => (s.src || '').slice(0, 300)),
+          w: v.videoWidth, h: v.videoHeight, duration: v.duration }));
+        const images = all('img').filter((i) => i.getBoundingClientRect().width > 80).slice(-20)
+          .map((i) => ({ ...describe(i), src: (i.currentSrc || i.src || '').slice(0, 200) }));
+        // The conversation as words, newest last, to see how a reply reads.
+        const main = document.querySelector('main') || document.body;
+        const text = (main.innerText || '').trim().slice(-4000);
+        let markup = null;
+        if (wantHtml) {
+          const clone = main.cloneNode(true);
+          clone.querySelectorAll('svg, path, style, script').forEach((n) => n.replaceWith(document.createTextNode('')));
+          markup = clone.outerHTML.replace(/\s(style|d)="[^"]*"/g, '').slice(-60000);
+        }
+        return { url: location.href, title: document.title, controls, inputs, videos, images, text, html: markup };
+      },
+    });
+    return res?.result || { error: 'MUSE_SCAN: nothing came back' };
+  } catch (e) {
+    return { error: 'MUSE_SCAN: ' + (e?.message || e) };
   }
 }
