@@ -5,3 +5,6 @@ websockets>=12.0
 pydantic>=2.5.0
 aiohttp>=3.9.0
 httpx>=0.25.0
+# FastAPI's own telemetry calls get_logger(name, version, provider, ...);
+# an older opentelemetry-api takes one argument and every request fails.
+opentelemetry-api>=1.45.0
