@@ -4906,6 +4906,27 @@ async function museTab({ open = true, url = MUSE_HOME } = {}) {
   return waitForTab(tab.id, (t) => t.status === 'complete', 30000);
 }
 
+/** True once Muse's app has taken over its server-rendered shell. */
+async function museWaitHydrated(tabId, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const [r] = await chrome.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const shell = document.querySelector('[data-hatch-shell-hydration-state]');
+        // The composer may be swapped for another element once live, so any
+        // visible "Message" box will do.
+        const box = [...document.querySelectorAll('[aria-label="Message"]')]
+          .map((el) => el.getBoundingClientRect()).find((b) => b.width > 0);
+        return (!shell || shell.getAttribute('data-hatch-shell-hydration-state') !== 'server') && !!box;
+      },
+    }).catch(() => [{ result: false }]);
+    if (r?.result) return true;
+    await sleep(1000);
+  }
+  return false;
+}
+
 async function museScan({ url = null, html = false } = {}) {
   try {
     let tab = await museTab({ url: url || MUSE_HOME });
@@ -4914,7 +4935,12 @@ async function museScan({ url = null, html = false } = {}) {
       await chrome.tabs.update(tab.id, { url });
       tab = await waitForTab(tab.id, (t) => t.status === 'complete', 30000);
     }
-    await sleep(3000); // its app draws after "complete"
+    // Muse streams a server-rendered shell first and hydrates it after; until
+    // then every control sits in a hidden template with no size. A tab in the
+    // background may not hydrate at all, so it is brought forward to be read.
+    await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+    if (tab.windowId) await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+    const hydrated = await museWaitHydrated(tab.id, 45000);
     const [res] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       world: 'MAIN',
@@ -4975,10 +5001,12 @@ async function museScan({ url = null, html = false } = {}) {
           clone.querySelectorAll('svg, path, style, script').forEach((n) => n.replaceWith(document.createTextNode('')));
           markup = clone.outerHTML.replace(/\s(style|d)="[^"]*"/g, '').slice(-60000);
         }
-        return { url: location.href, title: document.title, controls, inputs, videos, images, text, html: markup };
+        const chats = all('a[href]').map((a) => a.getAttribute('href'))
+          .filter((h) => h && /^\/(c|chat|chats|t|thread)|\/(c|chat)\//.test(h)).slice(0, 20);
+        return { url: location.href, title: document.title, controls, inputs, videos, images, chats, text, html: markup };
       },
     });
-    return res?.result || { error: 'MUSE_SCAN: nothing came back' };
+    return res?.result ? { hydrated, ...res.result } : { error: 'MUSE_SCAN: nothing came back' };
   } catch (e) {
     return { error: 'MUSE_SCAN: ' + (e?.message || e) };
   }

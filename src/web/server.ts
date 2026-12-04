@@ -3233,7 +3233,7 @@ export function buildServer(
     if (q.url) params.set('url', String(q.url));
     if (q.html) params.set('html', 'true');
     try {
-      const response = await imageService(`/flow/muse-scan?${params}`, { signal: AbortSignal.timeout(150_000) });
+      const response = await imageService(`/flow/muse-scan?${params}`, { signal: AbortSignal.timeout(180_000) });
       reply.code(response.status).type('application/json').send(await response.text());
     } catch (error) {
       reply.code(502).send({ error: error instanceof Error ? error.message : String(error) });

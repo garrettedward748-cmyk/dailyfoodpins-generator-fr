@@ -776,7 +776,7 @@ class FlowClient:
     async def muse_scan(self, url: str | None = None, html: bool = False) -> dict:
         """Muse's page as the signed-in tab has it: its controls, inputs,
         videos and the conversation's words. Read-only; nothing is sent."""
-        return await self._send_ui("muse_scan", {"url": url, "html": html}, timeout=90)
+        return await self._send_ui("muse_scan", {"url": url, "html": html}, timeout=150)
 
     async def probe_picker(self, project_id: str | None, search: str = "",
                            media_ids: list[str] | None = None, durations: bool = False,
