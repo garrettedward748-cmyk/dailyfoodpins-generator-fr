@@ -2306,6 +2306,14 @@ async function composerBox(tabId, ui) {
       const working = [...document.querySelectorAll('div, span')].filter((d) =>
         /^\s*\d{1,3}\s*%\s*$/.test(d.textContent || '') && !d.querySelector('div, span')
         && d.getBoundingClientRect().width > 0).length;
+      // Generations Flow has started, drawn as <flow-pending-tile> since
+      // 2026-12-07 -- no percent, and the prompt stays in the box. Counted
+      // apart: without them every sent prompt read as "still in the composer"
+      // and the job sent it again (46 of them on one page).
+      const pending = [...document.querySelectorAll('flow-pending-tile')].filter((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      }).length;
       return {
         editor: box(editor),
         button: box(send),
@@ -2314,6 +2322,7 @@ async function composerBox(tabId, ui) {
         text: editor ? String(editor.value ?? editor.innerText ?? '').trim() : null,
         stop,
         working,
+        pending,
         // What the composer says around the button: credits, an upload still
         // going, a limit -- the reason it stays disabled.
         notes: (() => {
@@ -3477,7 +3486,7 @@ async function claimNewTiles(tabId, ui, jobId, video = false) {
         const percent = /^\s*(\d{1,3})\s*%\s*$/.exec(text);
         if (percent) return Number(percent[1]) <= 15;
         return /queue|waiting|starting|file d.attente|en attente|démarrage/i.test(text);
-      });
+      }) || !!t.querySelector('flow-pending-tile');
       const late = (t) => [...t.querySelectorAll('div, span')].some((d) => !d.childElementCount
         && Number((/^\s*(\d{1,3})\s*%\s*$/.exec(d.textContent || '') || [])[1]) > 15);
       const filled = (t) => [...t.querySelectorAll('img, video')].some((m) => (m.currentSrc || m.src)
@@ -3609,6 +3618,8 @@ async function jobTiles(tabId, ui, jobId) {
           const pct = [...tile.querySelectorAll('div, span')].find(
             (d) => !d.childElementCount && /^\s*\d{1,3}\s*%\s*$/.test(d.textContent || '') && shown(d));
           const text = (tile.innerText || '').trim().replace(/\s+/g, ' ').slice(0, 300);
+          // Flow's placeholder while it renders (2026-12-07): no percent in it.
+          const pending = [...tile.querySelectorAll('flow-pending-tile')].some(shown);
           const ids = new Set();
           for (const el of [tile, ...tile.querySelectorAll('*')]) {
             for (const a of el.attributes) {
@@ -3644,9 +3655,9 @@ async function jobTiles(tabId, ui, jobId) {
             still: still ? (still.currentSrc || still.src) : null,
             video: video ? srcOf(video) : null,
             poster: video ? video.poster || null : null,
-            image: image ? (image.currentSrc || image.src) : null,
+            image: image && !pending ? (image.currentSrc || image.src) : null,
             error: !video && !image && !still && errorRe.test(text) ? text : null,
-            queued: !pct && /queue|waiting|starting|file d.attente|en attente|démarrage/i.test(text),
+            queued: !pct && (pending || /queue|waiting|starting|file d.attente|en attente|démarrage/i.test(text)),
             ids: [...ids],
             box: { left: r.x, top: r.y, w: r.width, h: r.height },
           };
@@ -3960,12 +3971,14 @@ async function uiGenerateImage({
     // a Stop button where Generate was, or one more tile showing a percent.
     // Clicking again on any of those would stop the picture or make a second.
     const workingBefore = box.working || 0;
+    const pendingBefore = box.pending || 0;
     const submittedAt = Date.now();
     const cleared = async (tries) => {
       for (let i = 0; i < tries; i++) {
         await sleep(200);
         const after = await composerBox(tab.id, ui);
-        if (after && (after.text === '' || after.stop || after.working > workingBefore)) return true;
+        if (after && (after.text === '' || after.stop || after.working > workingBefore
+          || (after.pending || 0) > pendingBefore)) return true;
       }
       return false;
     };
@@ -4206,7 +4219,7 @@ async function uiPageErrors({ ignore = [], before = null, selectors = null } = {
  * way to see the new shape from outside the container was to guess. Read-only:
  * nothing is clicked, typed or hovered.
  */
-async function uiSnapshot({ selectors = null } = {}) {
+async function uiSnapshot({ selectors = null, openMenu = false } = {}) {
   const tab = await composerTab();
   if (!tab) return { error: 'no Flow tab is open' };
   const ui = uiSelectors(selectors);
@@ -4260,6 +4273,14 @@ async function uiSnapshot({ selectors = null } = {}) {
         });
       const floating = [...document.querySelectorAll('[role="tooltip"], [role="dialog"], [role="alert"], [role="menu"], [role="listbox"], [aria-live]')]
         .filter(shown).map((e) => `${name(e)} "${cut(e.textContent, 200)}"`).slice(0, 10);
+      // One generation still rendering, with what holds it: the shape a tile
+      // has before its picture is there.
+      const pendingTile = [...document.querySelectorAll('flow-pending-tile')].find(shown);
+      const pending = pendingTile ? (() => {
+        const chain = [];
+        for (let p = pendingTile.parentElement, i = 0; p && i < 6; p = p.parentElement, i++) chain.push(name(p));
+        return `${outline(pendingTile, 30)}\n  held by: ${chain.join(' ← ')}`;
+      })() : 'none showing';
       return {
         url: location.href,
         title: document.title,
@@ -4274,11 +4295,70 @@ async function uiSnapshot({ selectors = null } = {}) {
         composer: composer ? outline(composer, 160) : 'no editor found',
         media,
         floating,
+        pending,
       };
     },
   }).then(([out]) => out?.result || { error: 'the page answered nothing' });
   const page = await readAwake(tab, read, { error: 'the page did not answer in time' });
-  return { ...page, hover: lastComposerHover, extension: chrome.runtime.getManifest().version };
+  const addMenu = openMenu ? await addMediaMenuOutline(tab) : '';
+  return { ...page, addMenu, hover: lastComposerHover, extension: chrome.runtime.getManifest().version };
+}
+
+/**
+ * Open Flow's "Add media" menu, read what it offers, and close it again with
+ * Escape. Since 2026-12-07 the way to attach a picture moved out of the prompt
+ * box to this button in the top bar, and what the menu holds cannot be seen
+ * while it is shut. Not while a prompt is being typed or sent: that click
+ * would land in the middle of it.
+ */
+async function addMediaMenuOutline(tab) {
+  if (uiSubmit) return 'not opened: a prompt is being sent';
+  const find = () => chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: 'MAIN',
+    func: () => {
+      const b = [...document.querySelectorAll('button')].find((e) => {
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && /^(add media|ajouter des médias)/i.test(e.getAttribute('aria-label') || '');
+      });
+      if (!b) return null;
+      const r = b.getBoundingClientRect();
+      return { left: r.x, top: r.y, w: r.width, h: r.height, label: b.getAttribute('aria-label') };
+    },
+  }).then(([out]) => out?.result).catch(() => null);
+  const spot = await find();
+  if (!spot) return 'no "Add media" button on the page';
+  return await withDebugger(tab.id, async (target) => {
+    await humanClick(target, spot);
+    await pause(1200, 1800);
+    const [out] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      world: 'MAIN',
+      func: () => {
+        const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+        const cut = (t, n) => String(t || '').trim().replace(/\s+/g, ' ').slice(0, n);
+        const name = (e) => {
+          const cls = String(e.className?.baseVal ?? e.className ?? '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+          const attrs = ['role', 'aria-label', 'title', 'type', 'accept', 'disabled']
+            .filter((a) => e.hasAttribute(a)).map((a) => `${a}="${cut(e.getAttribute(a), 50)}"`).join(' ');
+          return `<${e.tagName.toLowerCase()}${cls ? '.' + cls : ''}${attrs ? ' ' + attrs : ''}>`;
+        };
+        const lines = [];
+        const walk = (e, depth) => {
+          if (lines.length >= 80 || !shown(e) || /^(SCRIPT|STYLE|PATH)$/i.test(e.tagName)) return;
+          const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ');
+          lines.push(`${'  '.repeat(depth)}${name(e)}${cut(own, 60) ? ' "' + cut(own, 60) + '"' : ''}`);
+          for (const c of e.children) walk(c, depth + 1);
+        };
+        const overlay = document.querySelector('.cdk-overlay-container');
+        if (overlay) walk(overlay, 0);
+        const inputs = [...document.querySelectorAll('input[type="file"]')].map(name);
+        return `${lines.join('\n') || 'the menu did not open'}\nfile inputs now: ${inputs.join('  ') || 'none'}`;
+      },
+    }).catch((e) => [{ result: `unread: ${e?.message || e}` }]);
+    await pressKey(target, 'Escape', { keyCode: 27 });
+    return `clicked "${spot.label}"\n${out?.result || ''}`;
+  });
 }
 
 async function handleBatchRpc(msg) {

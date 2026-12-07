@@ -23,6 +23,15 @@ describe('Flow page snapshots as text', () => {
     expect(text).toContain('file inputs: none');
   });
 
+  it('shows the rendering tile and the opened Add media menu when read', () => {
+    const text = formatUiSnapshots([{
+      at: 'now', why: 'composer: REFERENCES_NOT_ATTACHED', job: 'j',
+      page: { pending: '<flow-pending-tile>', addMenu: 'clicked "Add media menu"\n<div role="menu">' },
+    }]);
+    expect(text).toContain('a generation still rendering (flow-pending-tile):\n<flow-pending-tile>');
+    expect(text).toContain('the "Add media" menu, opened:\nclicked "Add media menu"');
+  });
+
   it('keeps a snapshot the page could not answer as its error', () => {
     const text = formatUiSnapshots([{ at: 'now', why: 'no tile', job: '', page: { error: 'no Flow tab is open' } }]);
     expect(text).toContain('snapshot failed: no Flow tab is open');

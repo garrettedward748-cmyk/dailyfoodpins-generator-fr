@@ -6339,17 +6339,20 @@ export function buildServer(
    * What the Flow page was made of when the last image or reel jobs failed at
    * it, as plain text. Flow changes its markup without notice and the image
    * container has no shell, so this is how its new shape is read. `?take=1`
-   * reads the page now as well (only while Chrome is already running).
+   * reads the page now as well (only while Chrome is already running);
+   * `&menu=1` with it also opens Flow's "Add media" menu to read it.
    */
   app.get('/browser/ui-snapshots', async (request, reply) => {
     const base = settings.get('image_base_url').replace(/\/+$/, '');
     if (!base) return reply.type('text/plain').send('No image service URL is set.');
-    const take = (request.query as { take?: string }).take === '1';
+    const query = request.query as { take?: string; menu?: string };
+    const take = query.take === '1';
+    const menu = query.menu === '1';
 
     try {
-      const response = await fetch(`${base}/flow/ui-snapshots${take ? '?take=1' : ''}`, {
+      const response = await fetch(`${base}/flow/ui-snapshots${take ? `?take=1${menu ? '&menu=1' : ''}` : ''}`, {
         headers: { 'X-API-Key': settings.get('image_api_key') },
-        signal: AbortSignal.timeout(45_000),
+        signal: AbortSignal.timeout(60_000),
       });
       if (!response.ok) {
         return reply.type('text/plain').send(`Image service answered HTTP ${response.status}: ${await response.text()}`);

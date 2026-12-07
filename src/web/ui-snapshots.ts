@@ -47,6 +47,10 @@ export function formatUiSnapshots(snapshots: UiSnapshot[]): string {
       '',
       'menus, dialogs, alerts:',
       ...(list(p.floating).length ? list(p.floating).map((f) => `  ${f}`) : ['  none']),
+      '',
+      'a generation still rendering (flow-pending-tile):',
+      String(p.pending ?? 'not read'),
+      ...(p.addMenu ? ['', 'the "Add media" menu, opened:', String(p.addMenu)] : []),
     ].join('\n');
   }).join(`\n\n${'='.repeat(80)}\n\n`);
 }

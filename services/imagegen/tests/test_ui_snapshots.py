@@ -18,6 +18,7 @@ class Fake(FlowClient):
 
     async def _send_ui(self, method, params, timeout):
         self.asked.append(method)
+        self.params = params
         answer = self._answers.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -45,3 +46,11 @@ def test_a_page_that_cannot_answer_is_kept_as_its_error():
 
 def test_nothing_kept_yet_reads_as_empty():
     assert FlowClient.ui_snapshots() == []
+
+
+def test_the_add_media_menu_is_opened_only_when_asked():
+    client = Fake([{}, {}])
+    asyncio.run(client.take_ui_snapshot("no tile"))
+    assert client.params["openMenu"] is False
+    asyncio.run(client.take_ui_snapshot("composer: REFERENCES_NOT_ATTACHED", open_menu=True))
+    assert client.params["openMenu"] is True

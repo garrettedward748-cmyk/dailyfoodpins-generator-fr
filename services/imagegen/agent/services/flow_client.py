@@ -90,17 +90,19 @@ class FlowClient:
     def set_flow_key(self, key: str):
         self._flow_key = key
 
-    async def take_ui_snapshot(self, why: str, job_id: str = "") -> dict:
+    async def take_ui_snapshot(self, why: str, job_id: str = "", open_menu: bool = False) -> dict:
         """Read what the Flow page is made of and keep it with the reason.
 
         Taken when a UI job fails at the page (the composer refused it, no tile
         was found, a clip never showed as finished) so the new shape of Flow's
         markup can be read afterwards from the platform instead of guessed.
         Never raises and never fails the job: a snapshot that cannot be read is
-        kept as its error.
+        kept as its error. `open_menu` also opens Flow's "Add media" menu to
+        read what it offers (a click and an Escape on the page).
         """
         try:
-            page = await self._send_ui("ui_snapshot", {"selectors": ui_selectors()}, timeout=30)
+            page = await self._send_ui("ui_snapshot", {"selectors": ui_selectors(), "openMenu": open_menu},
+                                       timeout=45 if open_menu else 30)
         except Exception as e:  # noqa: BLE001 -- a diagnostic must not break the job
             page = {"error": str(e)}
         entry = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "why": why[:600],
@@ -1259,7 +1261,9 @@ class FlowClient:
                 self._reload_next = False
             if submitted.get("error"):
                 if "COMPOSER_BUSY" not in str(submitted["error"]):
-                    await self.take_ui_snapshot(f"composer: {submitted['error']}", job_id)
+                    await self.take_ui_snapshot(
+                        f"composer: {submitted['error']}", job_id,
+                        open_menu="REFERENCES_NOT_ATTACHED" in str(submitted["error"]))
                 return {"error": f"the composer would not take it: {submitted['error']}"}
             self._log_picks(submitted)
             if on_submitted:
