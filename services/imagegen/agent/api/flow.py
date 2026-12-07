@@ -64,6 +64,22 @@ async def ui_scan(project_id: str | None = None) -> dict:
     return await get_flow_client().scan_flow_ui(project_id)
 
 
+@router.get("/ui-snapshots")
+async def ui_snapshots(take: bool = False) -> dict:
+    """The Flow page as it was when the last UI jobs failed, newest first.
+
+    `take` reads the page now as well, without a failure -- only when the
+    extension is already connected: Chrome is not started for it, so a look
+    never wakes the browser up or holds it.
+    """
+    client = get_flow_client()
+    if take:
+        if not client.connected:
+            raise HTTPException(503, "Extension not connected -- Chrome is not running")
+        await client.take_ui_snapshot("asked for by hand")
+    return {"snapshots": client.ui_snapshots()}
+
+
 @router.post("/chrome/start")
 async def chrome_start() -> dict:
     """Bring Chrome up and pin it there for a while.

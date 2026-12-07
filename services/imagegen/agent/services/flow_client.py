@@ -17,7 +17,7 @@ from typing import Optional
 from agent.config import (
     GOOGLE_FLOW_API, GOOGLE_API_KEY, ENDPOINTS,
     IMAGE_MODELS, VIDEO_MODELS, VIDEO_MODEL_KEY, VIDEO_PAYGATE_TIER,
-    I2V_MODEL_KEY,
+    I2V_MODEL_KEY, BASE_DIR,
 )
 from agent.services import flow_batch as fb
 from agent.ui_selectors import ui_selectors
@@ -35,6 +35,9 @@ UI_POLL_S = 2
 UI_SUBMIT_GAP_MIN_S = float(os.environ.get("UI_SUBMIT_GAP_MIN_S", "10"))
 UI_SUBMIT_GAP_MAX_S = float(os.environ.get("UI_SUBMIT_GAP_MAX_S", "30"))
 UI_MAX_WAIT_S = 900
+# Page snapshots kept after UI failures (take_ui_snapshot), newest first.
+UI_SNAPSHOTS_FILE = BASE_DIR / "ui_snapshots.json"
+UI_SNAPSHOTS_KEPT = 15
 #: How often a clip sent before a restart is looked for in the project.
 VIDEO_FIND_EVERY_S = 20
 #: A tile smaller than this on its long side is a preview, not the picture.
@@ -86,6 +89,38 @@ class FlowClient:
 
     def set_flow_key(self, key: str):
         self._flow_key = key
+
+    async def take_ui_snapshot(self, why: str, job_id: str = "") -> dict:
+        """Read what the Flow page is made of and keep it with the reason.
+
+        Taken when a UI job fails at the page (the composer refused it, no tile
+        was found, a clip never showed as finished) so the new shape of Flow's
+        markup can be read afterwards from the platform instead of guessed.
+        Never raises and never fails the job: a snapshot that cannot be read is
+        kept as its error.
+        """
+        try:
+            page = await self._send_ui("ui_snapshot", {"selectors": ui_selectors()}, timeout=30)
+        except Exception as e:  # noqa: BLE001 -- a diagnostic must not break the job
+            page = {"error": str(e)}
+        entry = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "why": why[:600],
+                 "job": job_id[:8], "page": page}
+        snaps = [entry, *self.ui_snapshots()][:UI_SNAPSHOTS_KEPT]
+        try:
+            UI_SNAPSHOTS_FILE.write_text(json.dumps(snaps, ensure_ascii=False), encoding="utf-8")
+        except OSError as e:
+            logger.warning("Flow UI: snapshot not saved: %s", e)
+        logger.info("Flow UI: page snapshot taken (%s)", why[:120])
+        return entry
+
+    @staticmethod
+    def ui_snapshots() -> list:
+        """The kept snapshots, newest first."""
+        try:
+            out = json.loads(UI_SNAPSHOTS_FILE.read_text(encoding="utf-8"))
+            return out if isinstance(out, list) else []
+        except (OSError, ValueError):
+            return []
 
     @property
     def connected(self) -> bool:
@@ -1223,6 +1258,8 @@ class FlowClient:
             if reload_first:
                 self._reload_next = False
             if submitted.get("error"):
+                if "COMPOSER_BUSY" not in str(submitted["error"]):
+                    await self.take_ui_snapshot(f"composer: {submitted['error']}", job_id)
                 return {"error": f"the composer would not take it: {submitted['error']}"}
             self._log_picks(submitted)
             if on_submitted:
@@ -1230,6 +1267,7 @@ class FlowClient:
                 await on_submitted(sorted(known))
 
             if not submitted.get("tiles"):
+                await self.take_ui_snapshot(f"no {kind} tile found after the submit", job_id)
                 if kind == "video":
                     # A clip is paid for when it is submitted: trying again
                     # without knowing would pay for a second one.
@@ -1481,6 +1519,8 @@ class FlowClient:
                              ("clip" if t.get("video") else "still" if t.get("still") else None)
                              for t in tiles])
 
+        await self.take_ui_snapshot(f"{kind} did not finish in {time.monotonic() - started:.0f}s; "
+                                    f"tiles {self.__dict__.get('_last_tiles', '')}", job_id)
         if kind == "video":
             return {"error": f"VIDEO_TIMED_OUT: the clip did not finish in "
                              f"{time.monotonic() - started:.0f}s. Not tried again, so it is not "

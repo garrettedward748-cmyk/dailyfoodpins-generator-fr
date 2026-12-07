@@ -46,3 +46,11 @@ def no_gap_between_page_submits(monkeypatch):
     from agent.services import flow_client
     monkeypatch.setattr(flow_client, "UI_SUBMIT_GAP_MIN_S", 0.0)
     monkeypatch.setattr(flow_client, "UI_SUBMIT_GAP_MAX_S", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def ui_snapshots_in_tmp(tmp_path, monkeypatch):
+    """A failed page job writes a snapshot of Flow's page beside the database;
+    in the tests that file goes to a scratch folder, not the source tree."""
+    from agent.services import flow_client
+    monkeypatch.setattr(flow_client, "UI_SNAPSHOTS_FILE", tmp_path / "ui_snapshots.json")

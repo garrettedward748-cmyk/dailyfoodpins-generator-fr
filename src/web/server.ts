@@ -12,6 +12,7 @@ import formbody from '@fastify/formbody';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { isSocialOnly, siteKey } from '../core/social-only.js';
+import { formatUiSnapshots } from './ui-snapshots.js';
 import { isMediaName, isPublisherFetch, markDelivered, MEDIA_TYPES, mediaDir } from '../integrations/media-store.js';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -6329,6 +6330,32 @@ export function buildServer(
         ),
       ];
       return reply.type('text/plain').send(lines.join('\n'));
+    } catch (err) {
+      return reply.type('text/plain').send(`Could not reach the image service: ${errorMessage(err)}`);
+    }
+  });
+
+  /**
+   * What the Flow page was made of when the last image or reel jobs failed at
+   * it, as plain text. Flow changes its markup without notice and the image
+   * container has no shell, so this is how its new shape is read. `?take=1`
+   * reads the page now as well (only while Chrome is already running).
+   */
+  app.get('/browser/ui-snapshots', async (request, reply) => {
+    const base = settings.get('image_base_url').replace(/\/+$/, '');
+    if (!base) return reply.type('text/plain').send('No image service URL is set.');
+    const take = (request.query as { take?: string }).take === '1';
+
+    try {
+      const response = await fetch(`${base}/flow/ui-snapshots${take ? '?take=1' : ''}`, {
+        headers: { 'X-API-Key': settings.get('image_api_key') },
+        signal: AbortSignal.timeout(45_000),
+      });
+      if (!response.ok) {
+        return reply.type('text/plain').send(`Image service answered HTTP ${response.status}: ${await response.text()}`);
+      }
+      const body = (await response.json()) as { snapshots: { at: string; why: string; job: string; page: Record<string, unknown> }[] };
+      return reply.type('text/plain; charset=utf-8').send(formatUiSnapshots(body.snapshots ?? []));
     } catch (err) {
       return reply.type('text/plain').send(`Could not reach the image service: ${errorMessage(err)}`);
     }

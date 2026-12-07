@@ -596,6 +596,8 @@ function connectToAgent() {
         sendToAgent({ id: msg.id, result: await uiTileVideo(msg.params || {}) });
       } else if (msg.method === 'ui_page_errors') {
         sendToAgent({ id: msg.id, result: await uiPageErrors(msg.params || {}) });
+      } else if (msg.method === 'ui_snapshot') {
+        sendToAgent({ id: msg.id, result: await uiSnapshot(msg.params || {}) });
       } else if (msg.method === 'ui_probe_picker') {
         sendToAgent({ id: msg.id, result: await uiProbePicker(msg.params || {}) });
       } else if (msg.method === 'create_flow_project') {
@@ -2221,18 +2223,28 @@ async function composerWarning(target, tabId, ui) {
     return r ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null;
   }, [ui.editor]);
   if (!spot) return '';
-  await humanMove(target, spot.x + rand(-2, 2), spot.y + rand(-2, 2));
-  await pause(900, 1500);
-  const said = await read(() => {
+  const leaves = () => {
     const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
     return [...document.querySelectorAll('body *')]
       .filter((e) => shown(e) && ![...e.children].some((c) => (c.textContent || '').trim()))
       .map((e) => (e.textContent || '').trim().replace(/\s+/g, ' '))
-      .filter((t) => t.length >= 15 && t.length < 300
-        && /credit|crédit|quota|limit|upgrade|not available|indisponible|try again later|réessayez/i.test(t));
-  });
-  return [...new Set(said || [])].slice(0, 3).join(' | ');
+      .filter((t) => t.length >= 4 && t.length < 300);
+  };
+  const before = new Set((await read(leaves)) || []);
+  await humanMove(target, spot.x + rand(-2, 2), spot.y + rand(-2, 2));
+  await pause(900, 1500);
+  const after = (await read(leaves)) || [];
+  // Whatever the hover brought up, kept for the UI snapshot even when it is
+  // not about credits: a reason in words this list does not know (seen
+  // 2026-12-07, the (i) with no Generate) was read and thrown away.
+  lastComposerHover = [...new Set(after.filter((t) => !before.has(t)))].slice(0, 6).join(' | ');
+  const said = after.filter((t) => t.length >= 15
+    && /credit|crédit|quota|limit|upgrade|not available|indisponible|try again later|réessayez/i.test(t));
+  return [...new Set(said)].slice(0, 3).join(' | ');
 }
+
+/** What the (i) beside the composer said when last hovered; '' if nothing new showed. */
+let lastComposerHover = '';
 
 async function composerBox(tabId, ui) {
   const [out] = await chrome.scripting.executeScript({
@@ -3927,6 +3939,7 @@ async function uiGenerateImage({
     // No Generate, or a disabled one: Flow may be saying why behind its (i).
     // Out of credits is the account's, not this prompt's -- the agent rests
     // the account on these words and moves the work on.
+    lastComposerHover = '';
     if (!box?.ready) {
       const warning = await composerWarning(target, tab.id, ui);
       if (warning) {
@@ -3936,7 +3949,7 @@ async function uiGenerateImage({
     }
     const enterOnly = !box?.button && promptLine(box?.text) === promptLine(prompt);
     if (!box?.ready && !enterOnly) {
-      return { error: `GENERATE_DISABLED: the composer did not accept the prompt; button: ${box?.buttonLabel || 'none'}; the composer shows: ${(box?.notes || '').slice(0, 400)}` };
+      return { error: `GENERATE_DISABLED: the composer did not accept the prompt; button: ${box?.buttonLabel || 'none'}; the composer shows: ${(box?.notes || '').slice(0, 400)}${lastComposerHover ? `; the (i) says: ${lastComposerHover}` : ''}` };
     }
 
     uiStep('submitting');
@@ -3968,7 +3981,7 @@ async function uiGenerateImage({
       }
     }
     if (!box?.button) {
-      return { error: `SUBMIT_NOT_ACCEPTED: Enter did not send it and there is no Generate button; the composer shows: ${(box?.notes || '').slice(0, 400)}` };
+      return { error: `SUBMIT_NOT_ACCEPTED: Enter did not send it and there is no Generate button; the composer shows: ${(box?.notes || '').slice(0, 400)}${lastComposerHover ? `; the (i) says: ${lastComposerHover}` : ''}` };
     }
     await humanClick(target, box.button);
     if (await cleared(30)) return await sent(picked, submittedAt);
@@ -4184,6 +4197,88 @@ async function uiPageErrors({ ignore = [], before = null, selectors = null } = {
     return { errors: Object.keys(counts).filter((e) => counts[e] > (before[e] || 0)), counts };
   }
   return { errors: Object.keys(counts).filter((e) => !ignore.includes(e)), counts };
+}
+
+/**
+ * What the Flow page is made of right now, for a person to read after a UI job
+ * failed. Flow changes its markup without notice (2026-12-07: the "+" picker,
+ * Upload, Generate and the tiles all stopped matching at once), and the only
+ * way to see the new shape from outside the container was to guess. Read-only:
+ * nothing is clicked, typed or hovered.
+ */
+async function uiSnapshot({ selectors = null } = {}) {
+  const tab = await composerTab();
+  if (!tab) return { error: 'no Flow tab is open' };
+  const ui = uiSelectors(selectors);
+  const read = () => chrome.scripting.executeScript({
+    target: { tabId: tab.id },
+    world: 'MAIN',
+    args: [ui],
+    func: (ui) => {
+      const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+      const cut = (t, n) => String(t || '').trim().replace(/\s+/g, ' ').slice(0, n);
+      const name = (e) => {
+        const cls = String(e.className?.baseVal ?? e.className ?? '').split(/\s+/).filter(Boolean).slice(0, 3).join('.');
+        const attrs = ['role', 'aria-label', 'title', 'type', 'placeholder', 'data-state', 'aria-haspopup', 'aria-expanded', 'disabled', 'accept']
+          .filter((a) => e.hasAttribute(a)).map((a) => `${a}="${cut(e.getAttribute(a), 50)}"`).join(' ');
+        return `<${e.tagName.toLowerCase()}${cls ? '.' + cls : ''}${attrs ? ' ' + attrs : ''}>`;
+      };
+      // The subtree as indented lines, own text only, hidden parts skipped.
+      const outline = (root, maxLines) => {
+        const lines = [];
+        const walk = (e, depth) => {
+          if (lines.length >= maxLines || !shown(e) || /^(SCRIPT|STYLE|PATH)$/i.test(e.tagName)) return;
+          const own = [...e.childNodes].filter((n) => n.nodeType === 3).map((n) => n.textContent).join(' ');
+          lines.push(`${'  '.repeat(depth)}${name(e)}${cut(own, 60) ? ' "' + cut(own, 60) + '"' : ''}`);
+          for (const c of e.children) walk(c, depth + 1);
+        };
+        walk(root, 0);
+        return lines.join('\n');
+      };
+      const editor = [...document.querySelectorAll(ui.editor)].filter(shown).pop() || null;
+      let composer = editor;
+      for (let i = 0; i < 10 && composer?.parentElement; i++) {
+        composer = composer.parentElement;
+        if (composer.querySelectorAll('button').length >= 5) break;
+      }
+      const count = (sel) => { try { return document.querySelectorAll(sel).length; } catch { return 'bad selector'; } };
+      const custom = {};
+      for (const e of document.querySelectorAll('*')) {
+        const t = e.tagName.toLowerCase();
+        if (t.includes('-')) custom[t] = (custom[t] || 0) + 1;
+      }
+      // The largest pictures and clips on the page, each with the chain of
+      // elements above it: that chain is what a tile selector has to match.
+      const media = [...document.querySelectorAll('img, video')].filter(shown)
+        .map((e) => ({ e, area: e.getBoundingClientRect().width * e.getBoundingClientRect().height }))
+        .sort((a, b) => b.area - a.area).slice(0, 4)
+        .map(({ e }) => {
+          const chain = [];
+          for (let p = e, i = 0; p && i < 7; p = p.parentElement, i++) chain.push(name(p));
+          const r = e.getBoundingClientRect();
+          return `${Math.round(r.width)}x${Math.round(r.height)} src=${cut(e.currentSrc || e.src, 80)}\n    ${chain.join('\n    ← ')}`;
+        });
+      const floating = [...document.querySelectorAll('[role="tooltip"], [role="dialog"], [role="alert"], [role="menu"], [role="listbox"], [aria-live]')]
+        .filter(shown).map((e) => `${name(e)} "${cut(e.textContent, 200)}"`).slice(0, 10);
+      return {
+        url: location.href,
+        title: document.title,
+        selectors: Object.fromEntries(['editor', 'generateButton', 'stopButton', 'addMediaButton', 'clearPromptButton',
+          'assetList', 'assetRow', 'ingredientChip', 'tile', 'tileVideo', 'tileImage'].map((k) => [k, count(ui[k])])),
+        fileInputs: [...document.querySelectorAll('input[type="file"]')].map((e) => name(e)),
+        customElements: custom,
+        buttons: [...document.querySelectorAll('button, [role="button"]')].filter(shown).slice(0, 120).map((b) => {
+          const r = b.getBoundingClientRect();
+          return `${cut(b.getAttribute('aria-label') || b.getAttribute('title') || '', 50)} | ${cut(b.textContent, 40)} @${Math.round(r.x)},${Math.round(r.y)}`;
+        }),
+        composer: composer ? outline(composer, 160) : 'no editor found',
+        media,
+        floating,
+      };
+    },
+  }).then(([out]) => out?.result || { error: 'the page answered nothing' });
+  const page = await readAwake(tab, read, { error: 'the page did not answer in time' });
+  return { ...page, hover: lastComposerHover, extension: chrome.runtime.getManifest().version };
 }
 
 async function handleBatchRpc(msg) {
