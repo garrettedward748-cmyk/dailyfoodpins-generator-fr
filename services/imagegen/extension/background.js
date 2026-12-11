@@ -938,7 +938,10 @@ async function findProjectUrl(tabId) {
 }
 
 const projectUrl = (projectId) => `${FLOW_HOME}${flowPathPrefix}project/${projectId}`;
-const isOnProject = (url, projectId) => (url || '').includes(`/project/${projectId}`);
+// The project's grid, not Flow's editor of one of its pictures
+// (/project/<id>/edit/<media>): a prompt typed there edits that picture.
+const isOnProject = (url, projectId) => (url || '').includes(`/project/${projectId}`)
+  && !/\/edit\//.test(url || '');
 
 /**
  * Go to the job's own project when it names one.
@@ -2042,6 +2045,46 @@ async function humanClick(target, box) {
   await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...base });
   await pause(60, 140);
   await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...base });
+}
+
+/**
+ * A click on the composer that cannot land on a picture. Flow's prompt box
+ * floats over the grid and shrinks once a prompt goes in, so a point read a
+ * moment earlier can sit on a tile by the time it is clicked -- and a tile
+ * clicked opens Flow's editor for that picture, where the next prompt edits it
+ * instead of making a new one (seen 2026-12-11: every pin ended on /edit/).
+ * The point is checked on the page first; answers false, without clicking,
+ * when it is not on a control of the prompt box.
+ */
+async function composerClick(target, tabId, ui, box, { button = false } = {}) {
+  if (!box) return false;
+  const x = box.left + box.w * rand(0.3, 0.7);
+  const y = box.top + box.h * rand(0.35, 0.65);
+  const [out] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    args: [x, y, ui.tile, button],
+    func: (px, py, tileSel, wantButton) => {
+      const el = document.elementFromPoint(px, py);
+      if (!el) return false;
+      if (el.closest(tileSel) || el.closest('a[href]')) return false;
+      return wantButton ? !!el.closest('button') : true;
+    },
+  }).catch(() => [{ result: false }]);
+  if (!out?.result) return false;
+  await humanMove(target, x, y);
+  await pause(50, 150);
+  const base = { x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 };
+  await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...base });
+  await pause(60, 140);
+  await chrome.debugger.sendCommand(target, 'Input.dispatchMouseEvent', { type: 'mouseReleased', ...base });
+  return true;
+}
+
+/** Whether the tab has left the project's grid for Flow's editor of one picture. */
+async function onEditPage(tabId) {
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return /\/project\/[^/]+\/edit\//.test(tab?.url || '');
 }
 
 async function pressKey(target, key, { code = key, keyCode = 0, modifiers = 0, text, commands } = {}) {
@@ -3879,12 +3922,14 @@ async function uiGenerateImage({
   const before = await pageErrorCounts(tab.id, ui);
   const imagesBefore = (await pageImages(tab.id).catch(() => [])).map(mediaIdOf);
   const tilesBefore = (await pageTiles(tab.id).catch(() => ({ srcs: [] }))).srcs;
+  let claimedEarly = 0;
   const sent = async (picked, submittedAt) => {
     // Placeholders show at once; the ones that were not there before are this
     // prompt's. None after a while: Flow's grid changed, and the agent falls
     // back to reading the project for what is new.
-    let tiles = 0;
-    if (jobId) {
+    // Tiles already claimed while waiting for the box to clear count too.
+    let tiles = claimedEarly;
+    if (jobId && !tiles) {
       uiStep('marking this prompt\'s tiles');
       await waitUntil(async () => {
         tiles += await claimNewTiles(tab.id, ui, jobId, video);
@@ -3975,7 +4020,9 @@ async function uiGenerateImage({
     box = await composerBox(tab.id, ui);
     if (!box?.editor) return { error: 'NO_COMPOSER: it went away while picking settings' };
     uiStep('typing the prompt');
-    await humanClick(target, box.editor);
+    if (!(await composerClick(target, tab.id, ui, box.editor))) {
+      return { error: 'NO_COMPOSER: the prompt box is covered or moved; nothing was clicked' };
+    }
     await pause(150, 400);
     await typePrompt(target, prompt);
 
@@ -4024,21 +4071,41 @@ async function uiGenerateImage({
     const workingBefore = box.working || 0;
     const pendingBefore = box.pending || 0;
     const submittedAt = Date.now();
+    // Since Flow's 2026-12 update the box can hold the prompt a few seconds
+    // after it went in (its border glows meanwhile): 2 s was too short, the
+    // button was then clicked as well -- on an empty box ("Prompt must be
+    // provided") or, the box having shrunk, on a picture below it.
     const cleared = async (tries) => {
       for (let i = 0; i < tries; i++) {
         await sleep(200);
+        if (await onEditPage(tab.id)) return 'edit';
         const after = await composerBox(tab.id, ui);
         if (after && (after.text === '' || after.stop || after.working > workingBefore
           || (after.pending || 0) > pendingBefore)) return true;
+        if (jobId) {
+          claimedEarly += await claimNewTiles(tab.id, ui, jobId, video);
+          if (claimedEarly > 0) return true;
+        }
       }
       return false;
+    };
+    const leftForEditor = async () => {
+      // Back to the grid, so the next job does not type into the editor.
+      const loaded = waitForTabLoad(tab.id, 30000);
+      await chrome.tabs.update(tab.id, { url: projectUrl(projectId) }).catch(() => {});
+      await loaded.catch(() => {});
+      return { error: 'SUBMIT_NOT_ACCEPTED: a click opened Flow\'s editor of a picture instead of sending; '
+        + 'the tab is back on the project' };
     };
     // Enter first most times; if Enter only made a new line, the button.
     // Always Enter first when the button is missing or only guessed at.
     if (enterOnly || box?.guessed || Math.random() < 0.8) {
       await pressKey(target, 'Enter', { keyCode: 13, text: '\r' });
-      if (await cleared(10)) return await sent(picked, submittedAt);
+      const went = await cleared(40);
+      if (went === 'edit') return await leftForEditor();
+      if (went) return await sent(picked, submittedAt);
       box = await composerBox(tab.id, ui);
+      if (box?.text === '') return await sent(picked, submittedAt);
       if (box?.text && promptLine(box.text) !== promptLine(prompt)) {
         await typePrompt(target, prompt); // undo the new line Enter made
         box = await composerBox(tab.id, ui);
@@ -4047,8 +4114,18 @@ async function uiGenerateImage({
     if (!box?.button) {
       return { error: `SUBMIT_NOT_ACCEPTED: Enter did not send it and there is no Generate button; the composer shows: ${(box?.notes || '').slice(0, 400)}${lastComposerHover ? `; the (i) says: ${lastComposerHover}` : ''}` };
     }
-    await humanClick(target, box.button);
-    if (await cleared(30)) return await sent(picked, submittedAt);
+    // Only with the prompt still in the box, and only on the button itself.
+    box = await composerBox(tab.id, ui);
+    if (promptLine(box?.text) !== promptLine(prompt)) {
+      if (box?.text === '') return await sent(picked, submittedAt);
+      return { error: `SUBMIT_NOT_ACCEPTED: the box changed before the button was clicked; it holds ${JSON.stringify((box?.text || '').slice(0, 80))}` };
+    }
+    if (!(await composerClick(target, tab.id, ui, box.button, { button: true }))) {
+      return { error: 'SUBMIT_NOT_ACCEPTED: the Generate button is covered or moved; nothing was clicked' };
+    }
+    const went = await cleared(40);
+    if (went === 'edit') return await leftForEditor();
+    if (went) return await sent(picked, submittedAt);
     return { error: 'SUBMIT_NOT_ACCEPTED: the prompt is still in the composer' };
   });
 }
