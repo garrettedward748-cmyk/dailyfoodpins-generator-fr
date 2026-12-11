@@ -127,7 +127,7 @@ VIDEO_USE_BATCH = os.environ.get("VIDEO_USE_BATCH", "1") == "1"
 # those calls again.
 VIDEO_USE_UI = os.environ.get("VIDEO_USE_UI", "1") not in ("", "0", "false", "False")
 # The video model picked in Flow's menu, by the words it shows.
-VIDEO_UI_MODEL = os.environ.get("VIDEO_UI_MODEL", "Veo 3.1 - Fast").strip()
+VIDEO_UI_MODEL = os.environ.get("VIDEO_UI_MODEL", "Omni 1.2 Flash").strip()
 
 # Same for images. When video moved, images were left on REST because REST
 # images still worked. Three days later they stopped:

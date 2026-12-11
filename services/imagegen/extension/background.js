@@ -1966,7 +1966,7 @@ const UI_DEFAULTS = {
   stopButton: 'button[aria-label="Stop"], button[aria-label="Arrêter" i], button[aria-label^="Arrêter la g" i]',
   // Flow's Agent mode, on when pressed. It answers a prompt with its own
   // settings (shape, count, model) and hides the composer's, so it is turned off.
-  agentToggle: 'button.agent-mode-chip',
+  agentToggle: 'button.agent-mode-chip, button[aria-label="Flow Agent"], button[aria-label*="Agent Flow" i]',
   menuTriggers: 'button, [role="button"], [role="combobox"], [aria-haspopup]',
   menuOptions: '[role="option"], [role="menuitem"], [role="menuitemradio"], [role="radio"], [role="tab"], button, li',
   errorRegions: '[role="alert"], [role="status"], [aria-live], [data-state="error"]',
@@ -2523,6 +2523,50 @@ async function tileImage(tabId, src) {
  * The chip by the prompt box is not trusted for it -- it shows the shape only as
  * an icon name ("crop_9_16"). Answers true, or why not.
  */
+/**
+ * Flow's "Length" slider set to `seconds`: each step is tried and the
+ * slider's own "N Sec" read back, since its positions are not seconds.
+ * True when it shows the length, else what it showed.
+ */
+async function setClipLength(tabId, seconds) {
+  const [out] = await chrome.scripting.executeScript({
+    target: { tabId },
+    world: 'MAIN',
+    args: [seconds],
+    func: async (want) => {
+      const input = [...document.querySelectorAll('input[type="range"], input.mdc-slider__input')]
+        .find((el) => /length|durée/i.test(el.getAttribute('aria-label') || ''));
+      if (!input) return 'no Length slider';
+      const shown = () => {
+        let node = input;
+        for (let i = 0; i < 6 && node; i++, node = node.parentElement) {
+          const m = /(\d+)\s*(sec|s\b)/i.exec(node.innerText || '');
+          if (m) return Number(m[1]);
+        }
+        return null;
+      };
+      // The label redraws a moment after the value moves: read it after.
+      const set = async (v) => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        setter.call(input, String(v));
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await new Promise((r) => setTimeout(r, 250));
+      };
+      if (shown() === want) return true;
+      const min = Number(input.min || 0), max = Number(input.max || 10), step = Number(input.step || 1) || 1;
+      const seen = [];
+      for (let v = min; v <= max; v += step) {
+        await set(v);
+        seen.push(shown());
+        if (shown() === want) return true;
+      }
+      return `the slider showed ${seen.join('/')}s, not ${want}s`;
+    },
+  }).catch((e) => [{ result: `slider: ${e?.message || e}` }]);
+  return out?.result ?? 'slider: nothing came back';
+}
+
 async function pickInMenu(target, tabId, ui, wanted, family) {
   const find = async (mode) => {
     const [out] = await chrome.scripting.executeScript({
@@ -2760,7 +2804,7 @@ async function composerSettingsButton(tabId, ui) {
 }
 
 const MODEL_LABELS = ['Nano Banana Pro', 'Nano Banana 2.1', 'Nano Banana 2 Lite', 'Nano Banana 2', 'Imagen'];
-const VIDEO_MODEL_LABELS = ['Veo 3.1 - Fast', 'Veo 3.1 - Quality', 'Veo 3.1 - Lite', 'Veo 3.1', 'Veo 3', 'Veo 2'];
+const VIDEO_MODEL_LABELS = ['Omni 1.2 Flash', 'Veo 3.1 - Fast', 'Veo 3.1 - Quality', 'Veo 3.1 - Lite', 'Veo 3.1', 'Veo 3', 'Veo 2'];
 const ASPECT_LABELS = ['16:9', '9:16', '1:1', '3:4', '4:3'];
 const KIND_LABELS = ['Image', 'Video'];
 // Video's two ways in, as measured: Frames starts the clip from a picture,
@@ -2769,6 +2813,8 @@ const VIDEO_MODE_LABELS = ['Frames', 'Ingredients'];
 /** The clip lengths Flow offers for a video: radios, as measured 2026-10-30. */
 const DURATION_LABELS = ['4s', '6s', '8s', '10s'];
 const COUNT_LABELS = ['x1', 'x2', 'x3', 'x4'];
+/** A clip's sharpness, as Flow offers it since its 2026-12 settings panel. */
+const RESOLUTION_LABELS = ['360p', '720p', '1080p'];
 
 // ─── References: attaching pictures to the prompt ───────────
 //
@@ -3864,9 +3910,14 @@ async function uiGenerateImage({
     if (video) {
       const mode = videoMode || (references.length === 1 ? 'Frames' : 'Ingredients');
       picked.videoMode = await pickInMenu(target, tab.id, ui, mode, VIDEO_MODE_LABELS);
-      if (seconds) {
-        uiStep(`picking a ${seconds}s clip`);
-        picked.seconds = await pickInMenu(target, tab.id, ui, `${seconds}s`, DURATION_LABELS);
+      uiStep('picking 720p');
+      picked.resolution = await pickInMenu(target, tab.id, ui, '720p', RESOLUTION_LABELS);
+      const length = seconds || 8;
+      uiStep(`picking a ${length}s clip`);
+      // Since 2026-12 the length is a slider ("Length 8 Sec"), not radios.
+      picked.seconds = await setClipLength(tab.id, length);
+      if (picked.seconds !== true) {
+        picked.secondsRadio = await pickInMenu(target, tab.id, ui, `${length}s`, DURATION_LABELS);
       }
     }
     picked.count = await pickInMenu(target, tab.id, ui, 'x1', COUNT_LABELS);
