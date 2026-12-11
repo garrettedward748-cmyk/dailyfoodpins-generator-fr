@@ -26,4 +26,24 @@ describe('a dropped connection to the image service', () => {
     await expect(waiting).resolves.toBe('https://img/x.jpg');
     vi.useRealTimers();
   });
+
+  it('asks again when the service answers a poll with a 500', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let calls = 0;
+    vi.stubGlobal('fetch', async () => {
+      calls++;
+      if (calls === 2) return new Response('Internal Server Error', { status: 500 });
+      const body = calls < 3 ? { status: 'PROCESSING' } : { status: 'COMPLETED', image_url: 'https://img/x.jpg' };
+      return new Response(JSON.stringify(body), { status: 200 });
+    });
+    const waiting = client().waitForCompletion('job-1');
+    await vi.advanceTimersByTimeAsync(20_000);
+    await expect(waiting).resolves.toBe('https://img/x.jpg');
+    vi.useRealTimers();
+  });
+
+  it('still fails at once on a job the service does not know', async () => {
+    vi.stubGlobal('fetch', async () => new Response('nope', { status: 404 }));
+    await expect(client().waitForCompletion('job-1')).rejects.toThrow(/HTTP 404/);
+  });
 });

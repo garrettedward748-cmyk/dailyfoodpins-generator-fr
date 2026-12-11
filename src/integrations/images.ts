@@ -71,7 +71,7 @@ export class ImageGenerationError extends Error {
 export function isNetworkBlip(err: unknown): boolean {
   if (err instanceof ImageGenerationError) return false;
   const text = `${(err as Error)?.name ?? ''} ${(err as Error)?.message ?? ''} ${String((err as { cause?: unknown })?.cause ?? '')}`.toLowerCase();
-  return /fetch failed|econnreset|econnrefused|etimedout|socket hang up|other side closed|timeouterror|aborterror|network/.test(text);
+  return /fetch failed|econnreset|econnrefused|etimedout|socket hang up|other side closed|timeouterror|aborterror|servicebusyerror|network/.test(text);
 }
 
 /** How long the service may be unreachable before an image is given up on. */
@@ -209,6 +209,14 @@ export class ImageClient {
       signal: AbortSignal.timeout(30_000),
     });
 
+    if (response.status >= 500) {
+      // The service itself stumbled (a busy moment, a restart), not the job:
+      // asked again like a poll that timed out, rather than the article given
+      // up on its first 500 (seen 2026-12-11, a pin failed in 4 s on one).
+      const busy = new Error(`HTTP ${response.status} from the image service`);
+      busy.name = 'ServiceBusyError';
+      throw busy;
+    }
     if (!response.ok) {
       throw new ImageGenerationError(
         `Polling job ${jobId} failed: HTTP ${response.status}`,
