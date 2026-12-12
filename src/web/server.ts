@@ -361,7 +361,8 @@ import {
   waitingKeywords,
 } from '../research/auto-keywords.js';
 import { blogQueued, blogReserveCounts, blogReserveOfSeed } from '../research/blog-splinter.js';
-import { autoKeywordsPage, seedPage } from './views/auto-keywords.js';
+import { acceptBoardPlan, listBoardPlans, planKeywords, planSeedBoards, rejectBoardPlan } from '../research/board-plan.js';
+import { autoKeywordsPage, boardPlanPage, seedPage } from './views/auto-keywords.js';
 import { filterWithModel, parseTopicIdeas, researchKeywords, titleCase, topicCandidates, verifyTopics } from '../research/keywords.js';
 import { googleAccountsPage, IMAGE_METHODS, type GoogleAccountView } from './views/google-accounts.js';
 import { configureGemini, GEMINI_MODEL } from '../llm/gemini.js';
@@ -4563,6 +4564,7 @@ export function buildServer(
       reserve: reserveCounts(site.id),
       seeds: listSeeds(site.id),
       report: lastAutoKeywordsReport(site),
+      boards: listBoardPlans(site.id),
       blog: (() => {
         const b = get<{ enabled: number; splinter: number; below: number; batch: number; target: number }>(
           `SELECT blog_enabled AS enabled, blog_splinter_on AS splinter, blog_refill_below AS below,
@@ -4651,6 +4653,41 @@ export function buildServer(
       runSql("UPDATE keyword_reserve SET status = 'dropped' WHERE seed_id = ? AND status = 'waiting'", seed.id);
     }
     return redirect(reply, '/auto-keywords', { kind: 'ok', message: seed ? `“${seed.seed}” rejected.` : 'Seed not found' });
+  });
+
+  app.post('/auto-keywords/seed/:id/boards', async (request, reply) => {
+    const seed = getSeed(siteParam(request));
+    const site = seed ? getSite(seed.site_id) : undefined;
+    if (!seed || !site) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Seed not found' });
+    const deps = liveAutoKeywordsDeps(settings, encryptionKey);
+    const notes: string[] = [];
+    try {
+      const n = await planSeedBoards(site, seed, { boardAudiences: deps.boardAudiences!, boards: deps.boards }, notes);
+      return redirect(reply, '/auto-keywords', n
+        ? { kind: 'ok', message: `${n} audience board(s) for “${seed.seed}”: create them on Pinterest, then accept them.` }
+        : { kind: 'error', message: notes[0] ?? `“${seed.seed}” has too few recipes without a board yet.` });
+    } catch (err) {
+      return redirect(reply, '/auto-keywords', { kind: 'error', message: `Boards failed: ${errorMessage(err)}` });
+    }
+  });
+
+  app.post('/auto-keywords/board/:id/accept', async (request, reply) => {
+    const plan = acceptBoardPlan(siteParam(request));
+    return redirect(reply, '/auto-keywords', plan
+      ? { kind: 'ok', message: `“${plan.name}” is in the board map: its recipes' pins go to it.` }
+      : { kind: 'error', message: 'Board not found' });
+  });
+
+  app.post('/auto-keywords/board/:id/reject', async (request, reply) => {
+    rejectBoardPlan(siteParam(request));
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: 'Board rejected: its recipes keep their seed’s board.' });
+  });
+
+  app.get('/auto-keywords/board/:id', async (request, reply) => {
+    const id = siteParam(request);
+    const plan = get<import('../research/board-plan.js').BoardPlanRow>('SELECT * FROM board_plans WHERE id = ?', id);
+    if (!plan) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Board not found' });
+    return page(reply, plan.name, '/auto-keywords', boardPlanPage(plan, getSite(plan.site_id)?.domain ?? '', planKeywords(id)));
   });
 
   app.get('/auto-keywords/seed/:id', async (request, reply) => {

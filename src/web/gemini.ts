@@ -56,7 +56,7 @@ export const GEMINI_STAGES: GeminiStage[] = [
     title: 'Research and housekeeping',
     about: 'Research, radar, Search Console sorting, queue checks, categories, suggestions, JSON repair.',
     prompts: [
-      'research-filter', 'research-topics', 'splinter', 'radar-sort', 'gsc-classify', 'queue-check', 'taxonomy-fill',
+      'research-filter', 'research-topics', 'splinter', 'board-audiences', 'radar-sort', 'gsc-classify', 'queue-check', 'taxonomy-fill',
       'pin-ideas', 'suggest-boards', 'suggest-account-names', 'cook-suggestions', 'repair-json',
     ],
   },

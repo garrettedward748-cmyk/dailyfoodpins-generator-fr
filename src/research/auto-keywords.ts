@@ -11,6 +11,7 @@ import {
   type SiteRow,
 } from '../db/repos.js';
 import { BufferClient } from '../integrations/buffer.js';
+import { pinterestSuggestions } from '../integrations/pinterest-page.js';
 import { HALAL_RULE, halalOnly, haramWord } from '../core/halal.js';
 import { DishIndex } from '../core/similar-title.js';
 import { tryParseJson } from '../pipeline/json.js';
@@ -20,6 +21,7 @@ import { TelegramClient } from '../integrations/telegram.js';
 import { createLogger, errorMessage } from '../lib/logger.js';
 import type { Settings } from '../settings.js';
 import { serperStateIn } from './auto.js';
+import { planSeedBoards, seedDueForPlan } from './board-plan.js';
 import { blogSplinterRound, type BlogRoundResult, type BlogSplinterDeps } from './blog-splinter.js';
 import { clusterCap } from '../blog/engine.js';
 import { siteApiFor } from '../integrations/site-api-for.js';
@@ -116,6 +118,8 @@ export interface AutoKeywordsReport {
   /** Blog Splinter's part, when the site's blog and Blog Splinter are on. */
   blog?: BlogRoundResult;
   blogError?: string;
+  /** Audience boards proposed this round, and for which seed. */
+  boards?: { seed: string; proposed: number };
 }
 
 /* -- Seeds ------------------------------------------------------------------ */
@@ -202,8 +206,10 @@ const isNewSite = (siteId: number): boolean =>
  * first. A repeat of what the site has is dropped, never added twice.
  */
 export function moveFromReserve(siteId: number, n: number): { moved: number; dropped: number } {
+  // An accepted audience board's group wins over the seed's, so the pin goes to that board.
   const rows = all<ReserveRow & { topic: string | null }>(
-    `SELECT r.*, s.topic AS topic FROM keyword_reserve r LEFT JOIN splinter_seeds s ON s.id = r.seed_id
+    `SELECT r.*, COALESCE(p.grp, s.topic) AS topic FROM keyword_reserve r LEFT JOIN splinter_seeds s ON s.id = r.seed_id
+       LEFT JOIN board_plans p ON p.id = r.plan_id AND p.status = 'accepted'
       WHERE r.site_id = ? AND r.status = 'waiting' AND (r.seed_id IS NULL OR s.status IN ('open', 'done'))
       ORDER BY CASE r.seen WHEN 1 THEN 0 WHEN 0 THEN 2 ELSE 1 END, r.id
       LIMIT ?`,
@@ -278,9 +284,22 @@ export function readSplinterAnswer(answer: string, known: DishIndex, seed: strin
     const title = titleCase(keyword);
     if (known.find(title)) continue;
     known.add(title);
-    const reader = clean(k?.reader, 120);
+    // Who it is for, kept with the keyword: the article is written for that reader.
+    const reader = clean(k?.audience ?? k?.reader, 120);
+    const problem = clean(k?.problem, 240);
+    const situation = clean(k?.situation, 240);
     const angle = clean(k?.angle, 240);
-    ideas.push({ title, notes: [reader && `Reader: ${reader}`, angle && `Angle: ${angle}`].filter(Boolean).join('\n') });
+    const from = clean(k?.from, 120);
+    ideas.push({
+      title,
+      notes: [
+        reader && `Reader: ${reader}`,
+        problem && `Problem: ${problem}`,
+        situation && `Situation: ${situation}`,
+        angle && `Angle: ${angle}`,
+        from && `Pinterest search: ${from}`,
+      ].filter(Boolean).join('\n'),
+    });
   }
   return { ideas, notes };
 }
@@ -301,6 +320,35 @@ export async function googleKnowsTitle(title: string, ask: (q: string) => Promis
   }
 }
 
+/** Pinterest refuses an address that asks in bursts: a pause between two questions. */
+const PINTEREST_PAUSE_MS = 1200;
+const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Does Pinterest's search bar know the keyword? One question, its first three
+ * words; known when a suggestion covers the whole keyword or its first four
+ * words. null when Pinterest does not answer (an empty list is Pinterest
+ * limiting the address, not "nobody searches this").
+ */
+export async function pinterestKnowsTitle(title: string, ask: (q: string) => Promise<string[]>): Promise<boolean | null> {
+  const words = title.toLowerCase().split(' ').filter(Boolean);
+  if (words.length < 2) return null;
+  let said: string[];
+  try {
+    said = await ask(words.slice(0, 3).join(' '));
+  } catch {
+    return null;
+  }
+  if (said.length === 0) return null;
+  const stem = (w: string) => w.replace(/s$/, '');
+  const covers = (suggestion: string, want: string[]) => {
+    const have = suggestion.toLowerCase().split(/\s+/).map(stem);
+    return want.every((w) => have.includes(stem(w)));
+  };
+  const starts = [words, words.slice(0, 4)].filter((w) => w.length >= 3);
+  return said.some((s) => starts.some((w) => covers(s, w)));
+}
+
 /** What the round needs from the outside: the AI, Google, Buffer. Replaced in tests. */
 export interface AutoKeywordsDeps {
   /** The AI's raw answer to the splinter prompt. */
@@ -313,9 +361,15 @@ export interface AutoKeywordsDeps {
   boards(site: SiteRow): Promise<string[]>;
   /** Google knows this search: true / false / null (not asked). */
   googleKnows(title: string): Promise<boolean | null>;
+  /** Pinterest's search bar knows it: true / false / null (Pinterest did not answer). Asked before Google. */
+  pinterestKnows?(title: string): Promise<boolean | null>;
+  /** What Pinterest's search bar suggests around a seed: what its users really type. */
+  pinterestOffer?(seed: string): Promise<string[]>;
   notify(text: string): Promise<void>;
   /** Blog Splinter's needs; without them the blog part is left out. */
   blog?: BlogSplinterDeps;
+  /** The AI's answer to the board-audiences prompt; without it no audience board is proposed. */
+  boardAudiences?(variables: Record<string, unknown>): Promise<string>;
 }
 
 /** The owner's board map groups and boards, over every Pinterest account of the site. */
@@ -398,6 +452,36 @@ const currentSeed = (siteId: number): SeedRow | undefined =>
     siteId,
   );
 
+/**
+ * Pinterest's searches around the seed, asked once per seed and kept on it:
+ * the ones about the seed (a word of it), not refused by the Halal rule.
+ */
+async function pinterestOfferFor(seed: SeedRow & { pinterest?: string | null }, deps: AutoKeywordsDeps, notes: string[]): Promise<string[]> {
+  if (seed.pinterest) {
+    try {
+      return JSON.parse(seed.pinterest) as string[];
+    } catch {
+      /* asked again below */
+    }
+  }
+  if (!deps.pinterestOffer) return [];
+  try {
+    const stem = (w: string) => w.replace(/s$/, '').replace(/e$/, '');
+    const seedWords = seed.seed.split(' ').map(stem);
+    const found = [...new Set((await deps.pinterestOffer(seed.seed)).map((q) => q.toLowerCase().replace(/\s+/g, ' ').trim()))]
+      .filter((q) => q !== seed.seed && q.split(' ').length >= 2)
+      .filter((q) => q.split(' ').map(stem).some((w) => seedWords.includes(w)))
+      .filter((q) => !(halalOnly() && haramWord(q)))
+      .slice(0, 40);
+    run('UPDATE splinter_seeds SET pinterest = ? WHERE id = ?', JSON.stringify(found), seed.id);
+    if (!found.length) notes.push(`Pinterest suggested nothing around “${seed.seed}”: the keywords are the AI's own`);
+    return found;
+  } catch (err) {
+    notes.push(`Pinterest's search bar was not asked (${errorMessage(err)}): the keywords are the AI's own`);
+    return [];
+  }
+}
+
 /** One batch for a seed into the reserve. Answers how many new keywords it brought. */
 export async function growSeed(site: SiteRow, seed: SeedRow, deps: AutoKeywordsDeps, notes: string[]): Promise<number> {
   const known = new DishIndex();
@@ -411,10 +495,13 @@ export async function growSeed(site: SiteRow, seed: SeedRow, deps: AutoKeywordsD
   let ideas: SplinterIdea[] = [];
   try {
     if (site.splinter_on ?? 1) {
+      const offered = (await pinterestOfferFor(seed, deps, notes)).filter((q) => !known.find(titleCase(q)));
       const answer = await deps.splinter({
         site: { name: site.name, domain: site.domain },
         niche: (site.auto_research_niche ?? '').trim() || seed.seed,
+        language: 'English',
         seed: seed.seed,
+        pinterest: offered.length ? offered.map((q) => `- ${q}`).join('\n') : '(none)',
         count: want,
         existing: shown.map((t) => `- ${t}`).join('\n') || '- (none yet)',
         contentRule: halalOnly() ? HALAL_RULE : '',
@@ -437,10 +524,14 @@ export async function growSeed(site: SiteRow, seed: SeedRow, deps: AutoKeywordsD
   }
   let added = 0;
   for (const idea of ideas) {
-    const seen = await deps.googleKnows(idea.title);
+    // Pinterest's search bar first, Google's when Pinterest does not know it or does not answer.
+    const onPinterest = deps.pinterestKnows ? await deps.pinterestKnows(idea.title) : null;
+    const onGoogle = onPinterest ? null : await deps.googleKnows(idea.title);
+    const seen = onPinterest || onGoogle ? 1 : onPinterest === null && onGoogle === null ? null : 0;
+    const by = onPinterest ? 'Pinterest' : onGoogle ? 'Google' : null;
     const r = run(
-      'INSERT OR IGNORE INTO keyword_reserve (site_id, seed_id, title, notes, seen) VALUES (?, ?, ?, ?, ?)',
-      site.id, seed.id, idea.title, idea.notes, seen === null ? null : seen ? 1 : 0,
+      'INSERT OR IGNORE INTO keyword_reserve (site_id, seed_id, title, notes, seen, seen_by) VALUES (?, ?, ?, ?, ?, ?)',
+      site.id, seed.id, idea.title, idea.notes, seen, by,
     );
     added += r.changes;
   }
@@ -526,6 +617,21 @@ export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, n
   } catch (err) {
     report.error = errorMessage(err);
   }
+  // Audience boards: a seed with enough keywords without a board gets a proposal.
+  if (deps.boardAudiences && !report.error) {
+    const due = seedDueForPlan(site.id);
+    if (due) {
+      try {
+        report.boards = { seed: due.seed, proposed: await planSeedBoards(site, due, { boardAudiences: deps.boardAudiences, boards: deps.boards }, report.notes) };
+        if (report.boards.proposed) {
+          await deps.notify(`<b>Auto keywords</b> — ${site.domain}\nNew Pinterest boards proposed for “${due.seed}”. `
+            + 'Create them on Pinterest, then accept them on Content → Auto keywords.').catch(() => undefined);
+        }
+      } catch (err) {
+        report.notes.push(`audience boards: ${errorMessage(err)}`);
+      }
+    }
+  }
   // The blog's questions, apart: a recipe failure does not stop them, nor the reverse.
   const blogOn = get<{ yes: number }>('SELECT blog_enabled * blog_splinter_on AS yes FROM sites WHERE id = ?', site.id)?.yes;
   if (blogOn && deps.blog) {
@@ -593,6 +699,28 @@ export function liveAutoKeywordsDeps(settings: Settings, key: Buffer): AutoKeywo
       return names;
     },
     googleKnows: (title) => googleKnowsTitle(title),
+    async boardAudiences(variables) {
+      const model = modelFor('board-audiences') === PROMPT_MODELS['board-audiences']?.model ? modelFor('research-topics') : modelFor('board-audiences');
+      return (await askPrompt(settings, key, 'board-audiences', variables, { model })).content;
+    },
+    async pinterestKnows(title) {
+      await pause(PINTEREST_PAUSE_MS);
+      return pinterestKnowsTitle(title, (q) => pinterestSuggestions(q, 'en'));
+    },
+    async pinterestOffer(seed) {
+      // The seed, then the starts people add to it: what follows "brownies for", "easy brownies"...
+      const out: string[] = [];
+      for (const start of [seed, `${seed} for`, `${seed} with`, `easy ${seed}`, `healthy ${seed}`, `${seed} recipe`]) {
+        await pause(PINTEREST_PAUSE_MS);
+        try {
+          out.push(...(await pinterestSuggestions(start, 'en')));
+        } catch (err) {
+          if (out.length === 0) throw err; // Pinterest refuses this server: say so once
+          break;
+        }
+      }
+      return out;
+    },
     blog: {
       async blogSplinter(variables) {
         const model = modelFor('blog-splinter') === PROMPT_MODELS['blog-splinter']?.model ? modelFor('blog-questions') : modelFor('blog-splinter');

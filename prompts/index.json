@@ -101,6 +101,12 @@
   "format": "json",
   "hasSystem": true
  },
+ "board-audiences": {
+  "sourceNode": "Auto keywords: audience boards for a seed",
+  "model": "gpt-oss:120b",
+  "format": "json",
+  "hasSystem": false
+ },
  "blog-splinter": {
   "sourceNode": "Auto keywords: Blog Splinter a seed into questions",
   "model": "gpt-oss:120b",

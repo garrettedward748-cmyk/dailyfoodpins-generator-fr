@@ -274,7 +274,8 @@ describe('automatic', () => {
     settings.set('extra_auto_per_day', '1');
     await tickExtraAuto(settings, KEY, lock());
     const rows = all<{ network: string; auto: number }>('SELECT network, auto FROM extra_posts ORDER BY id');
-    expect(rows.map((r) => r.network)).toEqual(['pinterest', 'instagram']);
+    // A site with fewer than 50 articles is not pinned the same address twice: Instagram only.
+    expect(rows.map((r) => r.network)).toEqual(['instagram']);
     expect(rows.every((r) => r.auto === 1)).toBe(true);
 
     calls.length = 0;

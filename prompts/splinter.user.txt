@@ -1,27 +1,37 @@
-You plan Pinterest recipe content for {{site.name}} ({{site.domain}}), a recipe website for home cooks in the United States. Its niche: "{{niche}}".
+You plan Pinterest content for {{site.name}} ({{site.domain}}), a recipe website about {{niche}}, written in {{language}} for home cooks in the United States.
 
 Seed keyword: "{{seed}}"
 
-Splinter the seed into {{count}} NEW recipe keywords. Each one is a recipe a real person searches for on Pinterest or Google, and each speaks to a DIFFERENT need, so that every article built on it has its own reader and Pinterest knows who to show its pins to. Split the seed by:
-- the reader: beginners, busy parents, kids, a crowd or a party, one or two people, students, grandparents' style;
-- the diet or what is left out: gluten free, dairy free, egg free, vegan, low sugar, high protein, keto;
-- the tool or method: no bake, air fryer, slow cooker, sheet pan, one bowl, skillet, Ninja Creami, microwave, freezer;
-- the time and effort: 15 minute, 3 ingredient, make ahead, from scratch, with a box mix;
-- the occasion or season: Christmas, Thanksgiving, Halloween, Easter, 4th of July, birthday, potluck, bake sale, summer, fall;
-- the flavor or twist: a second main ingredient or a well-known flavor pairing.
+Splinter the seed into {{count}} specific recipe keywords. Each keyword targets a DIFFERENT type of person with a DIFFERENT problem, so that every recipe article built on it speaks to one reader and Pinterest knows exactly who to show its pins to. Split by:
+- audience segment: who exactly is searching this (age, life stage, situation, experience level: a first-time baker, a busy mom of toddlers, a college student, a retiree cooking for one, a diabetic, a family on a tight budget);
+- pain point: what specific problem they are trying to solve right now (no eggs in the house, a picky child, a potluck tomorrow, a blood sugar limit, no time on a weeknight);
+- context: where they are, what their constraints are (budget, a small kitchen or no oven, time, a holiday or season, a diet, the tools they own), what makes their situation different from everyone else typing the seed.
+
+Pinterest's own searches around the seed, as its search bar suggests them. They are what Pinterest's users really type:
+{{pinterest}}
+
+When that list is not "(none)", build the keywords from it first:
+- Build on a listed search only when a real, common kind of person searches it for a real reason. Never invent an unlikely reader to fit a search: skip that search instead.
+- Keep the listed search's own words but write them in the natural order a person types: "peach cobbler with canned peaches", never "peach cobbler peaches canned".
+- You may make it more specific with one or two words for that reader, staying within 6 words.
+- Give "from": the listed search you built it on, copied exactly as listed (even though the keyword reorders its words).
+- Skip listed searches that are off the site's subject, not one dish, a brand, a shop, a restaurant or a person.
+- Then, when there are too few, add keywords of your own, with "from": "".
 
 Rules:
-- Each keyword is a real search of 3-7 words, lowercase, in natural word order, the way people type it ("gluten free chocolate chip cookies", "air fryer brownies", "brownies for a crowd"). It keeps the seed's dish and adds ONE angle; never stack two angles nobody types together.
-- Each keyword is ONE dish that can become one honest recipe article. No round-ups ("25 best..."), no questions, no brands, shops, restaurants or people's names.
-- No two keywords may be the same recipe in other words ("easy fudgy brownies" and "fudgy brownies easy" are one).
-- Prefer the angles many people search and few blogs cover well. A plausible everyday cook beats an unusual one.
+- No two keywords may share the same audience. No overlapping audiences, no near-duplicates, never the same recipe in other words.
+- Each keyword is a real search phrase of 3-6 words, the way people really type it into Pinterest or Google, in natural word order, in {{language}}, lowercase. It keeps the seed's dish and adds ONE short qualifier for its reader or need ("peach cobbler for diabetics", "brownies for a crowd", "egg free chocolate chip cookies"), never two stacked ("easy egg free brownies for a crowd" is too long: nobody types it). The finer detail of who they are and what they face goes in "audience", "problem" and "situation", not in the keyword: the recipe is still written for that exact reader.
+- Each keyword is ONE dish that can become one useful, honest recipe article for this site. No round-ups ("25 best..."), no questions, no brands, shops, restaurants, people's names or product adverts.
+- Prefer big audiences that Pinterest has plenty of and that few blogs write for: busy parents, families with young children, beginners, people cooking for one or two, seniors, people on a tight budget, people with little time or a small kitchen, people with a common diet need. A plausible everyday reader beats an unusual one.
 
-Already in the reserve for this seed, or already on the site; never give these again or anything that means the same:
+These keywords are already on the site or waiting there; do not give them or anything that means the same:
 {{existing}}
 
 {{contentRule}}
 
 Answer with one valid JSON object and nothing else. No markdown fences. Straight double quotes:
-{"keywords":[{"keyword":"...","reader":"...","angle":"..."}]}
-- "reader": who searches it, in a few words.
-- "angle": what makes this recipe different from the plain seed, in one short sentence.
+{"keywords":[{"keyword":"...","audience":"...","problem":"...","situation":"...","from":"..."}]}
+- "audience": who searches it, in a few words, in {{language}}.
+- "problem": the specific problem they want solved, in one short sentence, in {{language}}.
+- "situation": what makes their situation different (constraint or context), in one short sentence, in {{language}}.
+- "from": the Pinterest search above it is built on, exactly as listed, or "" for one of your own.

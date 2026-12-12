@@ -32,6 +32,9 @@ function failedRecently(sourceRunId: number): boolean {
   );
 }
 
+/** Published articles a site needs before an old one is pinned again. */
+export const REPIN_AFTER_ARTICLES = 50;
+
 export interface AutoPick {
   sourceRunId: number;
   networks: Network[];
@@ -42,8 +45,13 @@ export function pickAutoRecipe(settings: Settings, siteId: number, now = Date.no
   const site = getSite(siteId);
   if (!site) return null;
   let best: { pick: AutoPick; since: string } | null = null;
-  for (const recipe of listPublishedRecipes(siteId, 500)) {
-    const states = networkStates(settings, site, recipe.runId, now).filter((s) => NETWORKS.includes(s.network));
+  const recipes = listPublishedRecipes(siteId, 500);
+  // A young site pins each address once: a second pin of an old article waits until
+  // the site has REPIN_AFTER_ARTICLES of them, so Pinterest sees new links, not repeats.
+  const repinOk = recipes.length >= REPIN_AFTER_ARTICLES;
+  for (const recipe of recipes) {
+    const states = networkStates(settings, site, recipe.runId, now)
+      .filter((s) => NETWORKS.includes(s.network) && (repinOk || s.network !== 'pinterest'));
     const ready = states.filter((s) => s.ready);
     if (ready.length === 0 || failedRecently(recipe.runId)) continue;
     // The most recent post on any network it would reach: the recipe untouched longest goes first.

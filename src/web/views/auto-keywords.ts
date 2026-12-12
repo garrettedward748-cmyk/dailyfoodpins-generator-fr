@@ -1,6 +1,7 @@
 import { html, raw, type Html } from './layout.js';
 import type { AutoKeywordsReport, ReserveRow, SeedRow } from '../../research/auto-keywords.js';
 import type { BlogReserveRow } from '../../research/blog-splinter.js';
+import type { BoardPlanRow } from '../../research/board-plan.js';
 
 /** Content -> Auto keywords: one card per site. */
 export interface AutoKeywordsSiteView {
@@ -16,6 +17,7 @@ export interface AutoKeywordsSiteView {
   reserve: { waiting: number; moved: number; dropped: number };
   seeds: (SeedRow & { q_made?: number })[];
   report: AutoKeywordsReport | null;
+  boards: (BoardPlanRow & { keywords: number; seed: string | null })[];
   blog: {
     enabled: boolean;
     on: boolean;
@@ -69,12 +71,39 @@ function seedRows(site: AutoKeywordsSiteView): Html {
             ? html`<form method="post" action="/auto-keywords/seed/${s.id}/accept"><button class="small primary">Accept</button></form>`
             : raw('')}
           ${s.status !== 'rejected'
-            ? html`<form method="post" action="/auto-keywords/seed/${s.id}/reject" onsubmit="return confirm('Reject this seed? Its keywords still in the reserve are dropped.')"><button class="small">Reject</button></form>`
+            ? html`<form method="post" action="/auto-keywords/seed/${s.id}/boards"><button class="small" title="Group this seed's recipes into audience boards now">Boards</button></form>
+              <form method="post" action="/auto-keywords/seed/${s.id}/reject" onsubmit="return confirm('Reject this seed? Its keywords still in the reserve are dropped.')"><button class="small">Reject</button></form>`
             : raw('')}
         </td>
       </tr>`)}
     </tbody>
   </table>`;
+}
+
+function boardRows(site: AutoKeywordsSiteView): Html {
+  const shown = site.boards.filter((b) => b.status !== 'rejected');
+  if (shown.length === 0) return raw('');
+  const suggested = shown.filter((b) => b.status === 'suggested').length;
+  return html`<h3 style="margin:14px 0 4px">Audience boards</h3>
+    ${suggested
+      ? html`<p class="small muted">Create each proposed board on Pinterest with exactly this name, then Accept it: its recipes' pins then go to it. Buffer cannot create boards.</p>`
+      : raw('')}
+    <table>
+      <thead><tr><th>Board</th><th>For</th><th>Seed</th><th>Recipes</th><th>State</th><th></th></tr></thead>
+      <tbody>
+        ${shown.map((b) => html`<tr>
+          <td><a href="/auto-keywords/board/${b.id}">${b.name}</a></td>
+          <td class="small">${b.audience}</td>
+          <td class="small">${b.seed ?? ''}</td>
+          <td class="small">${b.keywords}</td>
+          <td>${b.status === 'accepted' ? html`<span class="badge ok">in the board map</span>` : html`<span class="badge warn">proposed</span>`}</td>
+          <td class="row wrap">${b.status === 'suggested'
+            ? html`<form method="post" action="/auto-keywords/board/${b.id}/accept"><button class="small primary" title="The board exists on Pinterest">Accept</button></form>
+              <form method="post" action="/auto-keywords/board/${b.id}/reject"><button class="small">Reject</button></form>`
+            : raw('')}</td>
+        </tr>`)}
+      </tbody>
+    </table>`;
 }
 
 function reportLine(r: AutoKeywordsReport | null): Html {
@@ -84,6 +113,7 @@ function reportLine(r: AutoKeywordsReport | null): Html {
     ${r.error ? html`<span class="badge error">failed</span> ${r.error} · ` : raw('')}
     ${r.moved} moved to Keywords · ${r.grown} new in the reserve${r.seed ? ` (seed “${r.seed}”)` : ''}
     ${r.proposed?.length ? ` · proposed: ${r.proposed.join(', ')}` : ''}
+    ${r.boards?.proposed ? ` · ${r.boards.proposed} audience board(s) proposed for “${r.boards.seed}”` : ''}
     ${r.blog ? ` · Blog: ${r.blog.moved} moved, ${r.blog.grown} new${r.blog.seed ? ` (“${r.blog.seed}”)` : ''}` : ''}
     ${r.blogError ? html` · <span class="badge error">Blog failed</span> ${r.blogError}` : raw('')}
     ${r.notes.length ? html`<br />${r.notes.slice(0, 4).join(' · ')}` : raw('')}</span>`;
@@ -135,6 +165,7 @@ function siteCard(s: AutoKeywordsSiteView): Html {
       <button type="submit" class="small">Add seeds</button>
     </form>
     <div style="margin-top:12px">${seedRows(s)}</div>
+    ${boardRows(s)}
   </section>`;
 }
 
@@ -159,6 +190,15 @@ export function autoKeywordsPage(sites: AutoKeywordsSiteView[]): Html {
     ${sites.length ? sites.map(siteCard) : html`<p class="muted">No sites yet.</p>`}`;
 }
 
+export function boardPlanPage(plan: BoardPlanRow, domain: string, keywords: string[]): Html {
+  return html`
+    <p><a href="/auto-keywords">← Auto keywords</a></p>
+    <h1>${plan.name} <span class="muted small">${domain} · ${plan.status}</span></h1>
+    <p class="help">For: ${plan.audience || '—'} · group “${plan.grp}”. ${plan.status === 'suggested'
+      ? 'Create a board with exactly this name on Pinterest, then accept it on Auto keywords.' : ''}</p>
+    <ul>${keywords.map((k) => html`<li>${k}</li>`)}</ul>`;
+}
+
 export function seedPage(seed: SeedRow, domain: string, rows: ReserveRow[], questions: BlogReserveRow[] = []): Html {
   const badge = (r: ReserveRow) =>
     r.status === 'moved' ? html`<span class="badge ok">in Keywords</span>`
@@ -168,11 +208,11 @@ export function seedPage(seed: SeedRow, domain: string, rows: ReserveRow[], ques
     <p><a href="/auto-keywords">← Auto keywords</a></p>
     <h1>“${seed.seed}” <span class="muted small">${domain} · ${seed.made} / ${seed.target}</span></h1>
     <table>
-      <thead><tr><th>Keyword</th><th>Google</th><th>State</th><th>For whom</th></tr></thead>
+      <thead><tr><th>Keyword</th><th>Searched on</th><th>State</th><th>For whom</th></tr></thead>
       <tbody>
         ${rows.map((r) => html`<tr>
           <td>${r.title}</td>
-          <td class="small">${r.seen === null ? '?' : r.seen ? 'searched' : 'not seen'}</td>
+          <td class="small">${r.seen === null ? '?' : r.seen ? ((r as ReserveRow & { seen_by?: string | null }).seen_by ?? 'Google') : 'not seen'}</td>
           <td>${badge(r)}</td>
           <td class="small muted">${r.notes.split('\n').join(' · ')}</td>
         </tr>`)}

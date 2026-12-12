@@ -1558,6 +1558,31 @@ export const MIGRATIONS: Migration[] = [
       addColumn(db, 'sites', 'blog_splinter_target', 'INTEGER NOT NULL DEFAULT 100');
     },
   },
+  {
+    id: '072-splinter-pinterest-boards',
+    description: "Auto keywords: Pinterest's searches for Splinter, and audience boards proposed per seed",
+    up(db) {
+      // What Pinterest's search bar suggested around the seed, read once (JSON list).
+      addColumn(db, 'splinter_seeds', 'pinterest', 'TEXT');
+      // Which search bar confirmed a keyword: 'Pinterest' or 'Google'.
+      addColumn(db, 'keyword_reserve', 'seen_by', 'TEXT');
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS board_plans (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          site_id     INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+          seed_id     INTEGER REFERENCES splinter_seeds (id) ON DELETE CASCADE,
+          name        TEXT    NOT NULL,
+          audience    TEXT    NOT NULL DEFAULT '',
+          grp         TEXT    NOT NULL,
+          status      TEXT    NOT NULL DEFAULT 'suggested' CHECK (status IN ('suggested', 'accepted', 'rejected')),
+          created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+          decided_at  TEXT,
+          UNIQUE (site_id, name)
+        );
+      `);
+      addColumn(db, 'keyword_reserve', 'plan_id', 'INTEGER REFERENCES board_plans (id) ON DELETE SET NULL');
+    },
+  },
 ];
 
 /* -- The runner ----------------------------------------------------------- */

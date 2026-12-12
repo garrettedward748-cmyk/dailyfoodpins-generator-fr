@@ -91,3 +91,49 @@ export async function pinTitle(url: string, timeoutMs = 8000): Promise<string> {
   if (!page?.ok) return '';
   return titleFromPage(await page.text());
 }
+
+/**
+ * What Pinterest's own search bar suggests for a start of a search, as anyone
+ * typing it sees (no account). This is Pinterest's site's own endpoint, not a
+ * published API: it can change or refuse an address that asks too often, so
+ * it throws on anything but a readable list -- the caller then asks Google.
+ */
+export async function pinterestSuggestions(term: string, language = 'en', timeoutMs = 8000): Promise<string[]> {
+  const data = JSON.stringify({ options: { pin_scope: 'pins', count: 10, term, no_fetch_context_on_resource: false }, context: {} });
+  const url = `https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=${encodeURIComponent('/')}&data=${encodeURIComponent(data)}`;
+  const response = await fetch(url, {
+    headers: {
+      'user-agent': UA,
+      accept: 'application/json, text/javascript, */*; q=0.01',
+      'accept-language': `${language},en;q=0.5`,
+      'x-requested-with': 'XMLHttpRequest',
+      'x-pinterest-pws-handler': 'www/index.js',
+      referer: 'https://www.pinterest.com/',
+    },
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!response.ok) throw new Error(`Pinterest HTTP ${response.status}`);
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    throw new Error('Pinterest did not answer with JSON');
+  }
+  return readTypeahead(body);
+}
+
+/** The search suggestions in a typeahead answer; throws when the answer has no list at all. Exported for the tests. */
+export function readTypeahead(body: unknown): string[] {
+  const items = (body as { resource_response?: { data?: { items?: unknown } | unknown[] } })?.resource_response?.data;
+  const list = Array.isArray(items) ? items : (items as { items?: unknown })?.items;
+  if (!Array.isArray(list)) throw new Error('Pinterest answered without suggestions');
+  const out: string[] = [];
+  for (const item of list as Record<string, unknown>[]) {
+    // Searches only: the list also holds people and boards.
+    const type = String(item?.type ?? 'query');
+    if (type !== 'query' && type !== 'search') continue;
+    const text = String(item?.query ?? item?.term ?? item?.display ?? '').replace(/\s+/g, ' ').trim();
+    if (text) out.push(text);
+  }
+  return out;
+}
