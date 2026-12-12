@@ -24,7 +24,27 @@
     }
   }
 
-  const editor = () => $('rich-textarea .ql-editor[contenteditable="true"]') || $('div.ql-editor[role="textbox"]');
+  // The prompt box. Gemini's Quill box first; Gemini has started showing signed-in accounts a
+  // new composer ("Type @ for connections, skills and more"), so any visible text box in the
+  // input area after it, then any visible one that says it is for the prompt.
+  const visible = (el) => { const r = el.getBoundingClientRect(); return r.width > 80 && r.height > 8; };
+  const PROMPT_LABEL = /prompt|gemini|ask|message|type @|chat/i;
+  const boxes = () => $$('[contenteditable="true"], [contenteditable="plaintext-only"], textarea')
+    .filter((el) => !el.classList.contains('ql-clipboard') && !el.closest('nav, side-navigation, bard-sidenav, [role="dialog"]') && visible(el));
+  const editor = () => $('rich-textarea .ql-editor[contenteditable="true"]') || $('div.ql-editor[role="textbox"]')
+    || boxes().find((el) => el.closest('input-area-v2, input-container, [class*="input-area"], [class*="text-input"], [class*="composer"]'))
+    || boxes().find((el) => el.getAttribute('role') === 'textbox' || PROMPT_LABEL.test(`${labelOf(el)} ${el.getAttribute('placeholder') || ''} ${el.getAttribute('data-placeholder') || ''}`));
+  // What the page held when no prompt box was found: read off the error, Gemini's next shape is fixed from it.
+  const pageShape = () => {
+    const name = (el) => `${el.tagName.toLowerCase()}${typeof el.className === 'string' && el.className.trim() ? `.${el.className.trim().split(/\s+/).slice(0, 3).join('.')}` : ''}`;
+    const all = $$('[contenteditable], textarea, [role="textbox"]').slice(0, 4).map((el) => {
+      const chain = [];
+      for (let n = el, i = 0; n && i < 4; n = n.parentElement, i++) chain.push(name(n));
+      return `${chain.join('<')}[ce=${el.getAttribute('contenteditable')},role=${el.getAttribute('role')},aria=${labelOf(el)},${visible(el) ? 'shown' : 'hidden'}]`;
+    });
+    return ` [page ${location.pathname}; text boxes: ${all.join(' | ') || 'none'}; dialog: ${$('[role="dialog"], mat-dialog-container') ? 'yes' : 'no'}]`;
+  };
+  const textIn = (el) => ('value' in el && typeof el.value === 'string' ? el.value : el.innerText);
   const labelOf = (el) => (el.getAttribute('aria-label') || '').trim();
   // English first (the page is opened with hl=en), the account's own language as a fallback, and
   // Gemini's class names last, which no language changes.
@@ -50,7 +70,7 @@
 
   async function checkSession(account) {
     // Whichever shows first: the prompt box (signed in, or a signed-out Gemini) or the sign-in link.
-    await waitFor(() => editor() || signInLink(), 20_000, () => fail('NO_PROMPT_BOX', 'the Gemini page did not show its prompt box'));
+    await waitFor(() => editor() || signInLink(), 20_000, () => fail('NO_PROMPT_BOX', `the Gemini page did not show its prompt box${pageShape()}`));
     await sleep(500); // the account button arrives a moment after the prompt box
     if (signInLink() && !accountLabel()) {
       fail('NOT_SIGNED_IN', 'Gemini is open but no Google account is signed in. Sign in on the Browser page.');
@@ -154,15 +174,20 @@
     document.execCommand('selectAll', false);
     document.execCommand('delete', false);
     const before = responses().length;
-    text.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
-      if (i) newLine(ed);
-      if (line) document.execCommand('insertText', false, line);
-    });
+    if (ed.tagName === 'TEXTAREA') {
+      // A plain text box takes the line breaks as they are: no Enter is pressed, so nothing is sent early.
+      document.execCommand('insertText', false, text.replace(/\r\n?/g, '\n'));
+    } else {
+      text.replace(/\r\n?/g, '\n').split('\n').forEach((line, i) => {
+        if (i) newLine(ed);
+        if (line) document.execCommand('insertText', false, line);
+      });
+    }
     ed.dispatchEvent(new Event('input', { bubbles: true }));
     await sleep(300);
     if (responses().length > before) fail('NO_PROMPT_BOX', 'Gemini sent part of the prompt while it was being typed');
     // Only the whole prompt is sent: half of one gets a confident answer to the wrong question.
-    if (squash(ed.innerText) !== squash(text)) fail('NO_PROMPT_BOX', 'the whole prompt did not fit in the Gemini prompt box');
+    if (squash(textIn(ed)) !== squash(text)) fail('NO_PROMPT_BOX', 'the whole prompt did not fit in the Gemini prompt box');
   }
 
   const previewCount = () =>
@@ -317,7 +342,7 @@
     const continued = await settleHistory(wanted);
     // Carrying on a chat is never temporary; a new chat is temporary only when asked.
     const temp = continued ? false : await setTemporaryChat(Boolean(temporary && !wanted));
-    await waitFor(editor, 15_000, () => fail('NO_PROMPT_BOX', 'the Gemini page did not show its prompt box'));
+    await waitFor(editor, 15_000, () => fail('NO_PROMPT_BOX', `the Gemini page did not show its prompt box${pageShape()}`));
     // A prompt sent the instant the box shows, before the page has finished
     // setting itself up, is one that can hang on its dots: a moment first.
     await sleep(2500);
