@@ -61,6 +61,8 @@ export interface GeminiBrowserState {
   enabled: boolean;
   running: boolean;
   accounts: { email: string; state?: string; added_at?: string; signed_in_at?: string }[];
+  /** Removed in Setup, still perhaps signed in to the browser: passed over. Older services omit it. */
+  removed?: string[];
   login: { state: string; message: string; email?: string };
   login_running: boolean;
 }
@@ -153,6 +155,11 @@ export class GeminiClient {
 
   forgetAccount(email: string): Promise<GeminiBrowserState> {
     return this.call<GeminiBrowserState>('/v1/gemini/accounts/remove', { method: 'POST', body: JSON.stringify({ email }) });
+  }
+
+  /** An account removed in Setup is written with again, without signing in again. */
+  restoreAccount(email: string): Promise<GeminiBrowserState> {
+    return this.call<GeminiBrowserState>('/v1/gemini/accounts/restore', { method: 'POST', body: JSON.stringify({ email }) });
   }
 
   /** Queue a prompt; returns its id. */

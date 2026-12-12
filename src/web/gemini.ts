@@ -234,6 +234,12 @@ export function registerGeminiRoutes(app: FastifyInstance, deps: GeminiRouteDeps
     return viaService(reply, `${email} removed from the list.`, (g) => g.forgetAccount(email));
   });
 
+  app.post('/settings/gemini/accounts/restore', async (request, reply) => {
+    const email = field(request, 'email');
+    if (!email) return back(reply, 'error', 'No account given.');
+    return viaService(reply, `${email} is written with again.`, (g) => g.restoreAccount(email));
+  });
+
   app.post('/settings/gemini/steps', async (request: FastifyRequest, reply) => {
     const known = new Set(GEMINI_STAGES.map((s) => s.title));
     const picked = many((request.body as Record<string, unknown> | undefined)?.stage).filter((t) => known.has(t));

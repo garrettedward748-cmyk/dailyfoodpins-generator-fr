@@ -109,6 +109,19 @@ def remove_account(email: str) -> None:
     _save(data)
 
 
+def restore_account(email: str) -> None:
+    """Written with again: off the removed list, and back on the list of accounts.
+
+    For an account removed in Setup that is still signed in to Gemini's
+    browser, so no new sign-in (and no password) is needed to use it again.
+    """
+    data = _load()
+    data["removed"] = [e for e in data.get("removed", []) if e.lower() != email.lower()]
+    _save(data)
+    if not any(a["email"].lower() == email.lower() for a in accounts()):
+        _put_account(email.lower(), state="used again")
+
+
 def removed() -> list[str]:
     """Accounts removed in Setup: still signed in to the browser perhaps, but not written with."""
     return [e for e in _load().get("removed", []) if isinstance(e, str)]
@@ -119,6 +132,7 @@ def state() -> dict:
         "enabled": enabled(),
         "running": _running_cached,
         "accounts": accounts(),
+        "removed": removed(),
         "login": dict(_login),
         "login_running": login_running(),
         "idle_stop_s": IDLE_STOP_S,

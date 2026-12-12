@@ -229,6 +229,12 @@ async def accounts_remove(body: GeminiAccount) -> dict:
     return gemini_browser.state()
 
 
+@platform.post("/accounts/restore")
+async def accounts_restore(body: GeminiAccount) -> dict:
+    gemini_browser.restore_account(body.email)
+    return gemini_browser.state()
+
+
 @extension.post("/beat")
 async def beat(body: Beat) -> dict:
     return {"ok": get_queue().beat(body.id)}

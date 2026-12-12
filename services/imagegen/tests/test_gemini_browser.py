@@ -82,3 +82,13 @@ def test_an_account_removed_in_setup_is_passed_over_and_any_other_writes(isolate
     assert asyncio.run(go())["job"]["payload"]["excluded"] == ["one@gmail.com"]
     gemini_browser._put_account("one@gmail.com", state="signed_in")  # signed in again
     assert gemini_browser.removed() == []
+
+
+def test_a_removed_account_is_used_again_without_a_new_sign_in(isolated):
+    gemini_browser.set_enabled(True)
+    gemini_browser._put_account("one@gmail.com", state="signed_in")
+    gemini_browser.remove_account("one@gmail.com")
+    assert gemini_browser.state()["removed"] == ["one@gmail.com"]
+    asyncio.run(api.accounts_restore(api.GeminiAccount(email="One@gmail.com")))
+    assert gemini_browser.removed() == []
+    assert [(a["email"], a["state"]) for a in gemini_browser.accounts()] == [("one@gmail.com", "used again")]

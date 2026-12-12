@@ -119,6 +119,18 @@ function browserCard(b: GeminiBrowserState | null): Html {
               </tr>`)}
             </tbody></table>`
           : html`<p class="small muted">No account yet. Sign the first one in below.</p>`}
+        ${(b.removed ?? []).length
+          ? html`<h3 style="margin-top:18px">Removed accounts</h3>
+            <p class="small muted">Removed here, but perhaps still signed in to Gemini's browser: Gemini passes them over.
+              If every prompt fails with “every Google account … was removed”, use one again.</p>
+            <table class="table"><tbody>
+              ${(b.removed ?? []).map((email) => html`<tr>
+                <td>${email}</td>
+                <td><form method="post" action="/settings/gemini/accounts/restore">
+                  <input type="hidden" name="email" value="${email}"><button class="primary" type="submit">Use again</button></form></td>
+              </tr>`)}
+            </tbody></table>`
+          : raw('')}
 
         <h3 style="margin-top:18px">Sign in to Google from here</h3>
         ${login
