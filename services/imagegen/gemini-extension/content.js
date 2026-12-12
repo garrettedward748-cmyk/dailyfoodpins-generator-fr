@@ -52,8 +52,13 @@
   const STOP = /^(stop( response| generating)?|arr[êe]ter( la r[ée]ponse)?|interrompre|detener|stopp|إيقاف)/i;
   const sendButton = () =>
     $$('button').find((b) => SEND.test(labelOf(b))) || $$('button.send-button').find((b) => !b.classList.contains('stop'));
+  // Gemini's newer composer shows Stop as a square icon whose label is not always "Stop": its icon
+  // name is looked for too.
+  const STOP_ICON = 'mat-icon[fonticon="stop"], mat-icon[data-mat-icon-name="stop"], mat-icon[fonticon="stop_circle"]';
   const stopButton = () =>
-    $$('button').find((b) => STOP.test(labelOf(b))) || $('button.send-button.stop');
+    $$('button').find((b) => STOP.test(labelOf(b)) || /\bstop\b/i.test(labelOf(b)) || $(STOP_ICON, b)) || $('button.send-button.stop');
+  // How much the conversation shows: it grows while Gemini thinks or writes, whatever its markup.
+  const chatSize = () => (($('chat-window') || $('main') || document.body).innerText || '').length;
   const isDisabled = (b) => !b || b.disabled || b.getAttribute('aria-disabled') === 'true';
   const responses = () => $$('model-response');
   const conversationId = () => (location.pathname.match(/\/app\/([A-Za-z0-9_-]+)/) || [])[1] || null;
@@ -399,15 +404,37 @@
     // sometimes sits on its loading dots for good (seen 2026-11-11: minutes,
     // nothing): then its Stop is pressed and the prompt sent again, once.
     let resent = false;
+    let size = chatSize();
+    let grewAt = Date.now();
     for (;;) {
       const r = isNew();
       const words = r ? (($('.markdown', r) || $('message-content', r))?.innerText || '').trim() : '';
       if (words) break;
       const waited = Date.now() - sentAt;
-      if (!stopButton() && waited > 60_000) {
+      // The page still changing is Gemini at work (thinking, writing) even when its Stop button is
+      // not recognised: a reply that was being written was given up on as never started.
+      const shown = chatSize();
+      if (shown !== size) { size = shown; grewAt = Date.now(); }
+      const still = Date.now() - grewAt;
+      if (!stopButton() && waited > 60_000 && still > 45_000) {
         if (limitShown()) fail('LIMIT', `Gemini's usage limit is reached (${limitShown()}) as ${email || 'this account'}`);
         if (r) break; // a reply with no words (a picture, an empty answer): read as it is
-        fail('TIMEOUT', 'Gemini did not start answering');
+        // The prompt still in the box: the Send click did not take (Gemini's newer composer
+        // can let one pass). Sent again, once, rather than failing the article.
+        const box = editor();
+        const left = box ? squash(textIn(box)) : '';
+        if (!resent && left && squash(prompt).startsWith(left.slice(0, 60))) {
+          resent = true;
+          const send = sendButton();
+          if (send && !isDisabled(send)) send.click();
+          else box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+          sentAt = Date.now();
+          continue;
+        }
+        const send = sendButton();
+        fail('TIMEOUT', `Gemini did not start answering [prompt left in the box: ${left.length} chars; `
+          + `send: ${send ? `${labelOf(send) || send.className}${isDisabled(send) ? ' (disabled)' : ''}` : 'none'}; `
+          + `replies on the page: ${responses().length}; page ${location.pathname}]`);
       }
       // Thinking out loud first (a thinking model) is working, not stuck.
       const thinking = r && ($('model-thoughts', r)?.innerText || '').trim();
@@ -415,11 +442,11 @@
       // made (the chat even gets its title) and only the page did not show
       // it. The service worker reloads the chat and runs this prompt there,
       // where the answer is taken if it is there and asked again if not.
-      if (!reopened && !thinking && waited > STUCK_MS && conversationId() && Date.now() + 90_000 < deadline && current) {
+      if (!reopened && !thinking && still > 45_000 && waited > STUCK_MS && conversationId() && Date.now() + 90_000 < deadline && current) {
         current.port.postMessage({ id: current.id, reopen: conversationId(), timeoutMs: deadline - Date.now() });
         await new Promise(() => {}); // the page is about to be reloaded
       }
-      if (!resent && !thinking && waited > STUCK_MS && Date.now() + 60_000 < deadline) {
+      if (!resent && !thinking && still > 45_000 && waited > STUCK_MS && Date.now() + 60_000 < deadline) {
         resent = true;
         stopButton()?.click();
         await sleep(3000);
