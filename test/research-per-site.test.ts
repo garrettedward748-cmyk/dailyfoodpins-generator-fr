@@ -2,7 +2,6 @@ import { randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { all, closeDatabase, get, openDatabase, run } from '../src/db/index.js';
 import { addPastedKeywords, researchRepeats, upsertSite } from '../src/db/repos.js';
-import { expireAutoAdded } from '../src/research/auto.js';
 import { setLogLevel } from '../src/lib/logger.js';
 
 /** A keyword taken by one site is still free for the others. */
@@ -66,11 +65,4 @@ describe('repeats per site', () => {
     expect(researchRepeats([b]).here).toEqual(['Lemon Bars']);
   });
 
-  it('expires only the site that daily research added it to', () => {
-    addPastedKeywords(['Lemon Bars'], 'lemon', [a]);
-    addPastedKeywords(['Lemon Bars'], 'lemon', [b], { auto: true });
-    run("UPDATE keyword_sites SET auto_added_at = datetime('now', '-30 hours') WHERE auto_added_at IS NOT NULL");
-    expect(expireAutoAdded(b, 24).keywords).toBe(1);
-    expect(linksOf('Lemon Bars')).toEqual([{ site_id: a, status: 'go' }]);
-  });
 });

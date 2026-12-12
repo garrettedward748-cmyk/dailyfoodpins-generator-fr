@@ -106,6 +106,7 @@ export const STEP_CONTEXTS: Record<string, Record<string, unknown>> = {
     halal: '',
   },
   'research-filter': { seed: 'pasta', items: '1. pasta carbonara\n2. pasta garage' },
+  splinter: { site: { name: 'n', domain: 'example.com' }, niche: 'dessert', seed: 'brownies', count: 30, existing: '- Fudgy Brownies', contentRule: '' },
   'recipe-tools': { title: 'Lemon Bars', recipe: '{}' },
   'taxonomy-fill': {
     site: { name: 'Arbmom', domain: 'example.com' }, kind: 'category', name: 'Breakfast', url: 'https://example.com/category/breakfast', count: 12,

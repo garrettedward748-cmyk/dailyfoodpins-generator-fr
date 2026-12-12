@@ -1,7 +1,7 @@
 import { loadConfig, resolveDataDir } from './config.js';
 import { join } from 'node:path';
 import { cleanupMedia, configureMediaStore } from './integrations/media-store.js';
-import { autoResearchTick } from './research/auto.js';
+import { autoKeywordsTick } from './research/auto-keywords.js';
 import { gscTick, liveGscDeps, minImpressionsFrom } from './gsc/engine.js';
 import { liveRadarDeps, radarOptionsFrom, radarTick } from './research/social/radar.js';
 import { applyPendingRestore, configureBackups, configureSignins, removeAutomaticBackups, restartExitCode } from './backup/index.js';
@@ -138,10 +138,11 @@ async function main(): Promise<void> {
     }
   }, 60_000).unref();
 
-  // Daily keyword research: each switched-on site once a day, at its hour.
-  const researchTimer = setInterval(() => void autoResearchTick(settings, config.encryptionKey), 600_000);
-  researchTimer.unref();
-  setTimeout(() => void autoResearchTick(settings, config.encryptionKey), 120_000).unref();
+  // Auto keywords: each switched-on site's Keywords refilled from its reserve,
+  // the reserve grown from seeds (Splinter). Replaces the daily research.
+  const keywordsTimer = setInterval(() => void autoKeywordsTick(settings, config.encryptionKey), 600_000);
+  keywordsTimer.unref();
+  setTimeout(() => void autoKeywordsTick(settings, config.encryptionKey), 120_000).unref();
 
   // Search Console: each switched-on site once a day, at its hour.
   const gscRun = () => void gscTick(settings.get('timezone'), liveGscDeps(settings, config.encryptionKey), minImpressionsFrom(settings));

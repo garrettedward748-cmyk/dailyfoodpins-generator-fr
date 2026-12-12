@@ -347,7 +347,20 @@ import { GscClient, parseServiceAccount } from '../gsc/client.js';
 import type { RunRow, SiteRow } from '../db/repos.js';
 import { latestQueueCheck, queuedKeywords, removeFromQueue, startQueueCheck } from '../research/queue-check.js';
 import { cleanTopics, DEFAULT_PER_TOPIC, getResearchJob, recallIdeas, rememberIdeas, startResearchJob } from '../research/batch.js';
-import { liveDeps as liveResearchDeps, runAutoResearch, serperStateIn } from '../research/auto.js';
+import { serperStateIn } from '../research/auto.js';
+import {
+  addSeed,
+  autoKeywordsRound,
+  getSeed,
+  lastReport as lastAutoKeywordsReport,
+  listSeeds,
+  liveAutoKeywordsDeps,
+  reserveCounts,
+  reserveOfSeed,
+  setSeedStatus,
+  waitingKeywords,
+} from '../research/auto-keywords.js';
+import { autoKeywordsPage, seedPage } from './views/auto-keywords.js';
 import { filterWithModel, parseTopicIdeas, researchKeywords, titleCase, topicCandidates, verifyTopics } from '../research/keywords.js';
 import { googleAccountsPage, IMAGE_METHODS, type GoogleAccountView } from './views/google-accounts.js';
 import { configureGemini, GEMINI_MODEL } from '../llm/gemini.js';
@@ -4518,21 +4531,6 @@ export function buildServer(
       '/research',
       researchPage({
         sites: listSites().map((x) => ({ id: x.id, domain: x.domain })),
-        auto: listSites().map((x) => {
-          let report = null;
-          try { report = x.auto_research_report ? JSON.parse(x.auto_research_report) : null; } catch { report = null; }
-          return {
-            id: x.id,
-            domain: x.domain,
-            on: Boolean(x.auto_research_on),
-            niche: x.auto_research_niche ?? '',
-            recipes: x.auto_research_recipes ?? 5,
-            questions: x.auto_research_questions ?? 3,
-            ttl: x.auto_research_ttl_hours ?? 24,
-            hour: x.auto_research_hour ?? 6,
-            report,
-          };
-        }),
         topics: job?.topics ?? [],
         perTopic: job?.perTopic ?? DEFAULT_PER_TOPIC,
         niche,
@@ -4548,43 +4546,100 @@ export function buildServer(
     );
   });
 
-  const saveAutoResearch = (siteId: number, body: Record<string, unknown>): void => {
+  /* -- Content -> Auto keywords ------------------------------------------- */
+
+  app.get('/auto-keywords', async (request, reply) => {
+    const sites = listSites().map((x) => getSite(x.id)!).map((site) => ({
+      id: site.id,
+      domain: site.domain,
+      on: Boolean(site.auto_keywords_on),
+      splinterOn: Boolean(site.splinter_on ?? 1),
+      niche: site.auto_research_niche ?? '',
+      below: site.refill_below ?? 10,
+      batch: site.refill_batch ?? 20,
+      target: site.splinter_target ?? 300,
+      waiting: waitingKeywords(site.id),
+      reserve: reserveCounts(site.id),
+      seeds: listSeeds(site.id),
+      report: lastAutoKeywordsReport(site),
+    }));
+    return page(reply, 'Auto keywords', '/auto-keywords', autoKeywordsPage(sites), readFlash(request.query));
+  });
+
+  const saveAutoKeywords = (siteId: number, body: Record<string, unknown>): void => {
     const n = (v: unknown, lo: number, hi: number, dflt: number) => {
       const x = Math.floor(Number(asString(v).trim()));
       return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : dflt;
     };
     runSql(
-      `UPDATE sites SET auto_research_on = ?, auto_research_niche = ?, auto_research_recipes = ?,
-         auto_research_questions = ?, auto_research_ttl_hours = ?, auto_research_hour = ? WHERE id = ?`,
+      `UPDATE sites SET auto_keywords_on = ?, splinter_on = ?, auto_research_niche = ?, refill_below = ?,
+         refill_batch = ?, splinter_target = ? WHERE id = ?`,
       asString(body.on) === '1' ? 1 : 0,
+      asString(body.splinter) === '1' ? 1 : 0,
       asString(body.niche).trim().slice(0, 60),
-      n(body.recipes, 0, 50, 5),
-      n(body.questions, 0, 50, 3),
-      n(body.ttl, 1, 720, 24),
-      n(body.hour, 0, 23, 6),
+      n(body.below, 1, 200, 10),
+      n(body.batch, 1, 200, 20),
+      n(body.target, 10, 1000, 300),
       siteId,
     );
+    // A new target applies to the seeds still growing.
+    runSql("UPDATE splinter_seeds SET target = ? WHERE site_id = ? AND status IN ('open', 'pending')", n(body.target, 10, 1000, 300), siteId);
   };
 
-  app.post('/research/auto/:id', async (request, reply) => {
-    const siteId = asNumber((request.params as { id: string }).id, 0);
-    if (!getSite(siteId)) return redirect(reply, '/research', { kind: 'error', message: 'Site not found' });
-    saveAutoResearch(siteId, formBody(request));
-    return redirect(reply, '/research', { kind: 'ok', message: 'Daily research saved.' });
+  const siteParam = (request: FastifyRequest) => asNumber((request.params as { id: string }).id, 0);
+
+  app.post('/auto-keywords/:id', async (request, reply) => {
+    const siteId = siteParam(request);
+    if (!getSite(siteId)) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Site not found' });
+    saveAutoKeywords(siteId, formBody(request));
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: 'Auto keywords saved.' });
   });
 
-  app.post('/research/auto/:id/run', async (request, reply) => {
-    const siteId = asNumber((request.params as { id: string }).id, 0);
-    if (!getSite(siteId)) return redirect(reply, '/research', { kind: 'error', message: 'Site not found' });
-    saveAutoResearch(siteId, formBody(request));
-    const site = getSite(siteId)!;
-    if (!(site.auto_research_niche ?? '').trim()) {
-      return redirect(reply, '/research', { kind: 'error', message: 'Set a niche first.' });
+  app.post('/auto-keywords/:id/run', async (request, reply) => {
+    const siteId = siteParam(request);
+    if (!getSite(siteId)) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Site not found' });
+    saveAutoKeywords(siteId, formBody(request));
+    const report = await autoKeywordsRound(getSite(siteId)!, liveAutoKeywordsDeps(settings, encryptionKey), new Date(), true);
+    return redirect(reply, '/auto-keywords', report.error
+      ? { kind: 'error', message: `Round failed: ${report.error}` }
+      : { kind: 'ok', message: `${report.moved} moved to Keywords, ${report.grown} new in the reserve${report.seed ? ` from “${report.seed}”` : ''}.` });
+  });
+
+  app.post('/auto-keywords/:id/seeds', async (request, reply) => {
+    const siteId = siteParam(request);
+    const site = getSite(siteId);
+    if (!site) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Site not found' });
+    const lines = asString(formBody(request).seeds).split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean).slice(0, 30);
+    let added = 0;
+    for (const line of lines) if (addSeed(siteId, line, 'owner', { target: site.splinter_target ?? 300 })) added++;
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: `${added} seed(s) added; ${lines.length - added} already there.` });
+  });
+
+  app.post('/auto-keywords/:id/accept-all', async (request, reply) => {
+    const siteId = siteParam(request);
+    for (const s of listSeeds(siteId).filter((x) => x.status === 'pending')) setSeedStatus(s.id, 'open');
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: 'Seeds accepted.' });
+  });
+
+  app.post('/auto-keywords/seed/:id/accept', async (request, reply) => {
+    const seed = getSeed(siteParam(request));
+    if (seed?.status === 'pending') setSeedStatus(seed.id, 'open');
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: seed ? `“${seed.seed}” accepted.` : 'Seed not found' });
+  });
+
+  app.post('/auto-keywords/seed/:id/reject', async (request, reply) => {
+    const seed = getSeed(siteParam(request));
+    if (seed) {
+      setSeedStatus(seed.id, 'rejected');
+      runSql("UPDATE keyword_reserve SET status = 'dropped' WHERE seed_id = ? AND status = 'waiting'", seed.id);
     }
-    const report = await runAutoResearch(site, liveResearchDeps(settings, encryptionKey), localDateKey(new Date(), settings.get('timezone')));
-    return redirect(reply, '/research', report.error
-      ? { kind: 'error', message: `Research failed: ${report.error}` }
-      : { kind: 'ok', message: `Topic "${report.topic}": ${report.added} recipe(s) and ${report.questions} question(s) added; ${report.removedKeywords + report.removedQuestions} unwritten removed.` });
+    return redirect(reply, '/auto-keywords', { kind: 'ok', message: seed ? `“${seed.seed}” rejected.` : 'Seed not found' });
+  });
+
+  app.get('/auto-keywords/seed/:id', async (request, reply) => {
+    const seed = getSeed(siteParam(request));
+    if (!seed) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Seed not found' });
+    return page(reply, `Seed ${seed.seed}`, '/auto-keywords', seedPage(seed, getSite(seed.site_id)?.domain ?? '', reserveOfSeed(seed.id)));
   });
 
   app.post('/research/import', async (request, reply) => {

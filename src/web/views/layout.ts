@@ -111,6 +111,7 @@ export const SECTIONS: NavSection[] = [
       { href: '/runs', label: 'Articles' },
       { href: '/keywords', label: 'Keywords' },
       { href: '/research', label: 'Research' },
+      { href: '/auto-keywords', label: 'Auto keywords' },
       { href: '/radar', label: 'Radar' },
       { href: '/pin-ideas', label: 'Pin ideas' },
       { href: '/blog', label: 'Blog' },

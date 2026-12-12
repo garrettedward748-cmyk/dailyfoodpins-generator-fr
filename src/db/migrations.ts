@@ -1470,6 +1470,65 @@ export const MIGRATIONS: Migration[] = [
       addColumn(db, 'runs', 'waiting_images', 'INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    id: '070-auto-keywords-splinter',
+    description: 'Auto keywords: Splinter seeds into a reserve that refills Keywords when they run low (replaces daily auto research)',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS splinter_seeds (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          site_id     INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+          seed        TEXT    NOT NULL,
+          -- Where it came from, in the order seeds are taken: the owner's board
+          -- map, the owner's own keyword groups, the niche, the Pinterest boards.
+          source      TEXT    NOT NULL DEFAULT 'niche'
+                              CHECK (source IN ('board_map', 'manual', 'niche', 'board', 'owner')),
+          -- The topic group its keywords join in Keywords (the board map's key
+          -- when there is one, so their pins go to that board).
+          topic       TEXT    NOT NULL DEFAULT '',
+          -- 'pending': proposed for a new site, waiting for the owner (or the
+          -- deadline); 'open': being splintered; 'done'; 'rejected'.
+          status      TEXT    NOT NULL DEFAULT 'open'
+                              CHECK (status IN ('pending', 'open', 'done', 'rejected')),
+          made        INTEGER NOT NULL DEFAULT 0,
+          target      INTEGER NOT NULL DEFAULT 300,
+          -- Batches in a row that brought almost nothing new: the seed is used up.
+          dry_batches INTEGER NOT NULL DEFAULT 0,
+          approve_by  TEXT,
+          last_error  TEXT,
+          created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+          updated_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+          UNIQUE (site_id, seed)
+        );
+        CREATE TABLE IF NOT EXISTS keyword_reserve (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          site_id     INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+          seed_id     INTEGER REFERENCES splinter_seeds (id) ON DELETE CASCADE,
+          title       TEXT    NOT NULL,
+          notes       TEXT    NOT NULL DEFAULT '',
+          -- Google's search bar knows it (1), does not (0), was not asked (NULL).
+          seen        INTEGER,
+          status      TEXT    NOT NULL DEFAULT 'waiting'
+                              CHECK (status IN ('waiting', 'moved', 'dropped')),
+          keyword_id  INTEGER,
+          created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+          moved_at    TEXT,
+          UNIQUE (site_id, title)
+        );
+        CREATE INDEX IF NOT EXISTS idx_reserve_site_status ON keyword_reserve (site_id, status);
+      `);
+      addColumn(db, 'sites', 'auto_keywords_on', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn(db, 'sites', 'splinter_on', 'INTEGER NOT NULL DEFAULT 1');
+      addColumn(db, 'sites', 'refill_below', 'INTEGER NOT NULL DEFAULT 10');
+      addColumn(db, 'sites', 'refill_batch', 'INTEGER NOT NULL DEFAULT 20');
+      addColumn(db, 'sites', 'splinter_target', 'INTEGER NOT NULL DEFAULT 300');
+      addColumn(db, 'sites', 'auto_keywords_report', "TEXT NOT NULL DEFAULT ''");
+      // A site that had daily research on keeps going, now through the reserve.
+      if (columns(db, 'sites').includes('auto_research_on')) {
+        db.prepare('UPDATE sites SET auto_keywords_on = auto_research_on').run();
+      }
+    },
+  },
 ];
 
 /* -- The runner ----------------------------------------------------------- */

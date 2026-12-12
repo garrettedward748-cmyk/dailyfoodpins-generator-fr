@@ -25,59 +25,8 @@ const SOURCE: Record<ResearchItem['source'], string> = {
 };
 
 /** Content -> Research: real Google searches in, keywords and blog questions out. */
-export interface AutoSiteView {
-  id: number;
-  domain: string;
-  on: boolean;
-  niche: string;
-  recipes: number;
-  questions: number;
-  ttl: number;
-  hour: number;
-  report: { day: string; topic: string; added: number; questions: number; removedKeywords: number; removedQuestions: number; error?: string } | null;
-}
-
-function autoSection(sites: AutoSiteView[]): Html {
-  if (sites.length === 0) return raw('');
-  return html`
-    <details class="card" ${sites.some((s) => s.on) ? raw('open') : raw('')}>
-      <summary><strong>Daily auto research</strong> <span class="muted small">— every day, fresh keywords and questions go in by themselves; unwritten ones expire</span></summary>
-      <p class="help">
-        Once a day at the hour set, for each site switched on: what it added before and was not written in time is removed
-        (keywords you add by hand are never touched), then it picks a topic in the niche — in season first, not repeating one
-        for 14 days — researches it, and adds the best recipes to Keywords and the best questions to Blog.
-      </p>
-      ${sites.map(
-        (s) => html`<form method="post" action="/research/auto/${s.id}" class="card" style="margin-top:12px">
-          <div class="spread">
-            <strong>${s.domain}</strong>
-            <label class="inline-check"><input type="checkbox" name="on" value="1" ${s.on ? raw('checked') : raw('')} /> On</label>
-          </div>
-          <div class="field-row" style="margin-top:10px">
-            <div class="field"><label>Niche</label><input name="niche" value="${s.niche}" placeholder="e.g. dessert" /></div>
-            <div class="field"><label>Recipes a day</label><input type="number" min="0" max="50" name="recipes" value="${s.recipes}" /></div>
-            <div class="field"><label>Questions a day</label><input type="number" min="0" max="50" name="questions" value="${s.questions}" /></div>
-            <div class="field"><label>Expire unwritten after (hours)</label><input type="number" min="1" max="720" name="ttl" value="${s.ttl}" /></div>
-            <div class="field"><label>At (hour, 0–23)</label><input type="number" min="0" max="23" name="hour" value="${s.hour}" /></div>
-          </div>
-          <div class="row wrap">
-            <button type="submit" class="primary small">Save</button>
-            <button type="submit" class="small" formaction="/research/auto/${s.id}/run" title="Save and run today's research now">Run now</button>
-            ${s.report
-              ? html`<span class="small muted">Last: ${s.report.day} ·
-                  ${s.report.error
-                    ? html`<span class="badge error">failed</span> ${s.report.error}`
-                    : html`“${s.report.topic}” — +${s.report.added} recipes, +${s.report.questions} questions; removed ${s.report.removedKeywords} + ${s.report.removedQuestions} unwritten`}</span>`
-              : html`<span class="small muted">Not run yet.</span>`}
-          </div>
-        </form>`,
-      )}
-    </details>`;
-}
-
 export function researchPage(data: {
   sites: { id: number; domain: string }[];
-  auto?: AutoSiteView[];
   topics: string[];
   perTopic: number;
   niche?: string;
@@ -141,7 +90,7 @@ export function researchPage(data: {
       removes what you already have, and splits it into recipes (for Keywords) and questions (for Blog).
     </p>
 
-    ${autoSection(data.auto ?? [])}
+    <p class="help">Keywords that come by themselves, without research by hand: <a href="/auto-keywords">Content → Auto keywords</a>.</p>
 
     <form method="get" action="/research" class="card"
           onsubmit="var f=this;f.querySelectorAll('input[data-sites]').forEach(function(x){x.remove()});document.querySelectorAll('#topic-form input[name=site_ids]:checked').forEach(function(c){var h=document.createElement('input');h.type='hidden';h.name='site_ids';h.value=c.value;h.setAttribute('data-sites','1');f.appendChild(h)})">

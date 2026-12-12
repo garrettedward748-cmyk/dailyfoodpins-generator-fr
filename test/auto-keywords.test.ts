@@ -1,0 +1,191 @@
+import { randomBytes } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { all, closeDatabase, get, openDatabase, run } from '../src/db/index.js';
+import { addPastedKeywords, getSite, upsertSite } from '../src/db/repos.js';
+import {
+  addSeed,
+  autoKeywordsRound,
+  boardSeed,
+  googleKnowsTitle,
+  listSeeds,
+  readSplinterAnswer,
+  waitingKeywords,
+  type AutoKeywordsDeps,
+} from '../src/research/auto-keywords.js';
+import { DishIndex } from '../src/core/similar-title.js';
+import { setLogLevel } from '../src/lib/logger.js';
+
+const KEY = randomBytes(32);
+let site: number;
+
+beforeEach(() => {
+  setLogLevel('error');
+  openDatabase(':memory:');
+  site = upsertSite({ name: 's', domain: 's.com', status: 'active', daily_target: 3, interval_minutes: 60 }, KEY);
+  run("UPDATE sites SET auto_keywords_on = 1, auto_research_niche = 'dessert', refill_below = 3, refill_batch = 4 WHERE id = ?", site);
+});
+afterEach(() => closeDatabase());
+
+/** An AI that answers each batch with `n` new keywords for the seed, numbered on from the last. */
+let counter = 0;
+/** A different word for each keyword: the same dish in other words would be a repeat. */
+const WORDS = 'almond apple apricot banana basil berry butter caramel carrot cashew cherry chili cinnamon citrus clove cocoa coconut coffee cranberry date espresso fig ginger grape hazelnut honey lavender lemon lime mango maple matcha melon mint mocha nutmeg oat orange papaya peach peanut pear pecan pepper pineapple pistachio plum pumpkin raisin raspberry rhubarb rose saffron sesame strawberry tahini toffee vanilla walnut yogurt zucchini'.split(' ');
+const word = (i: number) => `${WORDS[i % WORDS.length]}${i >= WORDS.length ? ` ${WORDS[Math.floor(i / WORDS.length) % WORDS.length]}` : ''}`;
+const answer = (seed: string, n: number) =>
+  JSON.stringify({ keywords: Array.from({ length: n }, () => {
+    const w = word(counter++);
+    return { keyword: `${w} ${seed}`, reader: `reader ${w}`, angle: `angle ${w}` };
+  }) });
+
+const deps = (over: Partial<AutoKeywordsDeps> = {}): AutoKeywordsDeps & { asked: string[] } => {
+  const asked: string[] = [];
+  return {
+    asked,
+    splinter: async (v) => {
+      asked.push(String(v.seed));
+      return answer(String(v.seed), Number(v.count));
+    },
+    research: async (seed) => [`${seed} plain one`, `${seed} plain two`],
+    nicheTopics: async () => ['brownies', 'cookies', 'cheesecake'],
+    boards: async () => ['Easy Brownie Recipes', 'Pie Recipes'],
+    googleKnows: async () => true,
+    notify: async () => undefined,
+    ...over,
+  };
+};
+
+const round = (d: AutoKeywordsDeps, now = new Date('2026-12-12T10:00:00Z'), force = false) => autoKeywordsRound(getSite(site)!, d, now, force);
+
+describe('auto keywords: a new site', () => {
+  it('proposes its first seeds for 48 hours and moves nothing until they are accepted', async () => {
+    const d = deps();
+    const r = await round(d);
+    expect(r.proposed).toEqual(['brownies', 'cookies', 'cheesecake', 'brownie', 'pie']);
+    const seeds = listSeeds(site);
+    expect(seeds.every((s) => s.status === 'pending')).toBe(true);
+    expect(seeds[0]!.approve_by).toBe('2026-12-14T10:00:00.000Z');
+    // One batch for the first proposal, so the owner sees what it brings.
+    expect(d.asked).toEqual(['brownies']);
+    expect(waitingKeywords(site)).toBe(0);
+
+    // 47 hours later: still waiting.
+    await round(d, new Date('2026-12-14T09:00:00Z'));
+    expect(waitingKeywords(site)).toBe(0);
+    // Past 48 hours: accepted, and Keywords are refilled from the reserve.
+    const later = await round(d, new Date('2026-12-14T11:00:00Z'));
+    expect(later.approved).toBe(5);
+    expect(waitingKeywords(site)).toBe(4);
+  });
+});
+
+describe('auto keywords: refill', () => {
+  beforeEach(() => {
+    addPastedKeywords(['Lemon Bars'], 'lemon', [site]); // a site with keywords is not new
+  });
+
+  it('takes the board map first, then your keyword groups, then the niche', async () => {
+    run(`INSERT INTO channel_profiles (site_id, platform, position, board_map) VALUES (?, 'pinterest', 1, 'cookie bars = Cookie Bars')`, site);
+    const d = deps();
+    await round(d);
+    expect(d.asked).toEqual(['cookie bars']);
+    // The board map's seed grows to its target before the next is started.
+    run('UPDATE splinter_seeds SET made = target');
+    // A full reserve starts no new seed...
+    await round(d);
+    expect(listSeeds(site)).toHaveLength(1);
+    // ...one running low does.
+    run("UPDATE keyword_reserve SET status = 'moved'");
+    await round(d);
+    expect(listSeeds(site).map((s) => [s.seed, s.source])).toContainEqual(['lemon', 'manual']);
+  });
+
+  it('moves keywords with who they are for, in the seed group, when fewer than the limit wait', async () => {
+    run(`INSERT INTO channel_profiles (site_id, platform, position, board_map) VALUES (?, 'pinterest', 1, 'brownies = Brownie Board')`, site);
+    const d = deps();
+    await round(d); // grows "brownies"; 1 waiting < 3 so it refills
+    await round(d);
+    const moved = all<{ spy_title: string; seed_keyword: string; annotation: string }>(
+      "SELECT spy_title, seed_keyword, annotation FROM keywords WHERE seed_keyword = 'brownies'");
+    expect(moved.length).toBeGreaterThanOrEqual(4);
+    expect(moved[0]!.annotation).toMatch(/^Reader: reader .+\nAngle: angle .+$/);
+  });
+
+  it('drops a reserve keyword the site already has instead of adding it twice', async () => {
+    const seed = addSeed(site, 'brownies', 'owner')!;
+    run("INSERT INTO keyword_reserve (site_id, seed_id, title, seen) VALUES (?, ?, 'Lemon Bars', 1)", site, seed);
+    run("UPDATE keyword_sites SET status = 'done'"); // nothing waiting: refill
+    await round(deps({ splinter: async () => '{"keywords":[]}' }));
+    expect(get<{ status: string }>("SELECT status FROM keyword_reserve WHERE title = 'Lemon Bars'")!.status).toBe('dropped');
+  });
+
+  it('closes a seed at its target or after three batches bringing almost nothing', async () => {
+    run('UPDATE sites SET splinter_target = 40 WHERE id = ?', site);
+    const id = addSeed(site, 'brownies', 'owner', { target: 40 })!;
+    const d = deps();
+    await round(d);
+    await round(d);
+    expect(get<{ status: string; made: number }>('SELECT status, made FROM splinter_seeds WHERE id = ?', id)).toEqual({ status: 'done', made: 40 });
+
+    const dry = addSeed(site, 'pudding', 'owner')!;
+    const nothing = deps({ splinter: async () => '{"keywords":[]}' });
+    for (let i = 0; i < 3; i++) await round(nothing);
+    expect(get<{ status: string }>('SELECT status FROM splinter_seeds WHERE id = ?', dry)!.status).toBe('done');
+  });
+
+  it('researches a seed plainly when Splinter is off', async () => {
+    run('UPDATE sites SET splinter_on = 0 WHERE id = ?', site);
+    addSeed(site, 'brownies', 'owner');
+    const d = deps();
+    await round(d);
+    expect(d.asked).toEqual([]);
+    expect(all<{ title: string }>('SELECT title FROM keyword_reserve ORDER BY id').map((r) => r.title))
+      .toEqual(['Brownies Plain One', 'Brownies Plain Two']);
+  });
+});
+
+describe('auto keywords: reading the AI', () => {
+  it('keeps one dish once, and leaves out round-ups, sentences and pork', () => {
+    const known = new DishIndex(['Fudgy Brownies']);
+    const { ideas } = readSplinterAnswer(JSON.stringify({ keywords: [
+      { keyword: 'fudgy brownies' },
+      { keyword: 'air fryer brownies', reader: 'small kitchens', angle: 'no oven' },
+      { keyword: 'brownies air fryer' },
+      { keyword: '25 best brownie recipes' },
+      { keyword: 'bacon brownies' },
+      { keyword: 'the very best brownies you will ever make in your life' },
+    ] }), known, 'brownies');
+    expect(ideas.map((i) => i.title)).toEqual(['Air Fryer Brownies']);
+    expect(ideas[0]!.notes).toBe('Reader: small kitchens\nAngle: no oven');
+  });
+
+  it('reads a board name as a seed', () => {
+    expect(boardSeed('Easy Brownie Recipes')).toBe('brownie');
+    expect(boardSeed('Our Favorite Recipes')).toBe('');
+  });
+
+  it('asks Google for the keyword, then its start', async () => {
+    const said: string[] = [];
+    const known = await googleKnowsTitle('Gluten Free Brownies For A Crowd', async (q) => {
+      said.push(q);
+      return q === 'gluten free brownies for' ? ['gluten free brownies for kids'] : [];
+    });
+    expect(known).toBe(true);
+    expect(said).toEqual(['gluten free brownies for a crowd', 'gluten free brownies for']);
+    expect(await googleKnowsTitle('A B C', async () => { throw new Error('down'); })).toBeNull();
+  });
+});
+
+describe('auto keywords: the page', () => {
+  it('shows a new site its proposed seeds with Accept and Reject', async () => {
+    const { autoKeywordsPage } = await import('../src/web/views/auto-keywords.js');
+    await round(deps());
+    const s = getSite(site)!;
+    const out = autoKeywordsPage([{
+      id: s.id, domain: s.domain, on: true, splinterOn: true, niche: 'dessert', below: 3, batch: 4, target: 300,
+      waiting: 0, reserve: { waiting: 30, moved: 0, dropped: 0 }, seeds: listSeeds(site), report: null,
+    }]).value;
+    expect(out).toContain('Proposed seeds for this new site:</strong> brownies, cookies');
+    expect(out).toContain(`action="/auto-keywords/seed/${listSeeds(site)[0]!.id}/accept"`);
+    expect(out).toContain('Accept all');
+  });
+});

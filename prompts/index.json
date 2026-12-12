@@ -155,6 +155,12 @@
   "format": "json",
   "hasSystem": false
  },
+ "splinter": {
+  "sourceNode": "Auto keywords: Splinter a seed",
+  "model": "gpt-oss:120b",
+  "format": "json",
+  "hasSystem": false
+ },
  "serp-brief": {
   "sourceNode": "Google research brief",
   "model": "gpt-oss:120b",

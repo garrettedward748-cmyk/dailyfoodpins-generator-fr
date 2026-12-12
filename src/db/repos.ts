@@ -36,6 +36,18 @@ export interface SiteRow {
   auto_research_last_day?: string;
   auto_research_history?: string;
   auto_research_report?: string;
+  /** Auto keywords: Keywords refilled from the reserve, the reserve grown from seeds (migration 070). */
+  auto_keywords_on?: number;
+  /** Seeds are splintered into many keywords; off, a seed is researched plainly (Google). */
+  splinter_on?: number;
+  /** Refill when the site has fewer keywords waiting than this. */
+  refill_below?: number;
+  /** How many keywords one refill moves from the reserve. */
+  refill_batch?: number;
+  /** How many keywords one seed is splintered into, at most. */
+  splinter_target?: number;
+  /** JSON of the last auto keywords round, for the page. */
+  auto_keywords_report?: string;
   project_id: string;
   /** Why it is paused, written down so it is still knowable next week. */
   paused_reason: string;
@@ -952,7 +964,7 @@ export function addPastedKeywords(
   lines: string[],
   seedKeyword: string,
   siteIds: number[],
-  options: { auto?: boolean; pinProfileId?: number } = {},
+  options: { auto?: boolean; pinProfileId?: number; annotations?: Map<string, string> } = {},
 ): { added: number; linked: number; skipped: number; similar: string[] } {
   const seed = seedKeyword.trim().toLowerCase();
   const known = keywordTitlesWithSites();
@@ -1008,6 +1020,9 @@ export function addPastedKeywords(
       }
       const id = insertKeyword({ seed_keyword: seed, spy_title: title, status: 'go' });
       if (options.auto) run("UPDATE keywords SET auto_added_at = datetime('now') WHERE id = ?", id);
+      // Who the keyword is for (Splinter): read by the planner and the pin description.
+      const note = options.annotations?.get(title.toLowerCase());
+      if (note) run('UPDATE keywords SET annotation = ? WHERE id = ?', note, id);
       for (const siteId of siteIds) link(id, siteId);
       const entry = { id, title, status: 'go', sites: new Set(siteIds) };
       byTitle.set(title.toLowerCase(), entry);

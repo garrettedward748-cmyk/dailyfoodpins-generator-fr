@@ -1,0 +1,27 @@
+You plan Pinterest recipe content for {{site.name}} ({{site.domain}}), a recipe website for home cooks in the United States. Its niche: "{{niche}}".
+
+Seed keyword: "{{seed}}"
+
+Splinter the seed into {{count}} NEW recipe keywords. Each one is a recipe a real person searches for on Pinterest or Google, and each speaks to a DIFFERENT need, so that every article built on it has its own reader and Pinterest knows who to show its pins to. Split the seed by:
+- the reader: beginners, busy parents, kids, a crowd or a party, one or two people, students, grandparents' style;
+- the diet or what is left out: gluten free, dairy free, egg free, vegan, low sugar, high protein, keto;
+- the tool or method: no bake, air fryer, slow cooker, sheet pan, one bowl, skillet, Ninja Creami, microwave, freezer;
+- the time and effort: 15 minute, 3 ingredient, make ahead, from scratch, with a box mix;
+- the occasion or season: Christmas, Thanksgiving, Halloween, Easter, 4th of July, birthday, potluck, bake sale, summer, fall;
+- the flavor or twist: a second main ingredient or a well-known flavor pairing.
+
+Rules:
+- Each keyword is a real search of 3-7 words, lowercase, in natural word order, the way people type it ("gluten free chocolate chip cookies", "air fryer brownies", "brownies for a crowd"). It keeps the seed's dish and adds ONE angle; never stack two angles nobody types together.
+- Each keyword is ONE dish that can become one honest recipe article. No round-ups ("25 best..."), no questions, no brands, shops, restaurants or people's names.
+- No two keywords may be the same recipe in other words ("easy fudgy brownies" and "fudgy brownies easy" are one).
+- Prefer the angles many people search and few blogs cover well. A plausible everyday cook beats an unusual one.
+
+Already in the reserve for this seed, or already on the site; never give these again or anything that means the same:
+{{existing}}
+
+{{contentRule}}
+
+Answer with one valid JSON object and nothing else. No markdown fences. Straight double quotes:
+{"keywords":[{"keyword":"...","reader":"...","angle":"..."}]}
+- "reader": who searches it, in a few words.
+- "angle": what makes this recipe different from the plain seed, in one short sentence.
