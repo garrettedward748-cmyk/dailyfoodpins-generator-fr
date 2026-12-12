@@ -360,6 +360,7 @@ import {
   setSeedStatus,
   waitingKeywords,
 } from '../research/auto-keywords.js';
+import { blogQueued, blogReserveCounts, blogReserveOfSeed } from '../research/blog-splinter.js';
 import { autoKeywordsPage, seedPage } from './views/auto-keywords.js';
 import { filterWithModel, parseTopicIdeas, researchKeywords, titleCase, topicCandidates, verifyTopics } from '../research/keywords.js';
 import { googleAccountsPage, IMAGE_METHODS, type GoogleAccountView } from './views/google-accounts.js';
@@ -4562,6 +4563,12 @@ export function buildServer(
       reserve: reserveCounts(site.id),
       seeds: listSeeds(site.id),
       report: lastAutoKeywordsReport(site),
+      blog: (() => {
+        const b = get<{ enabled: number; splinter: number; below: number; batch: number; target: number }>(
+          `SELECT blog_enabled AS enabled, blog_splinter_on AS splinter, blog_refill_below AS below,
+             blog_refill_batch AS batch, blog_splinter_target AS target FROM sites WHERE id = ?`, site.id)!;
+        return { ...b, enabled: Boolean(b.enabled), on: Boolean(b.splinter), queued: blogQueued(site.id), reserve: blogReserveCounts(site.id) };
+      })(),
     }));
     return page(reply, 'Auto keywords', '/auto-keywords', autoKeywordsPage(sites), readFlash(request.query));
   });
@@ -4580,6 +4587,14 @@ export function buildServer(
       n(body.below, 1, 200, 10),
       n(body.batch, 1, 200, 20),
       n(body.target, 10, 1000, 300),
+      siteId,
+    );
+    runSql(
+      'UPDATE sites SET blog_splinter_on = ?, blog_refill_below = ?, blog_refill_batch = ?, blog_splinter_target = ? WHERE id = ?',
+      asString(body.blog) === '1' ? 1 : 0,
+      n(body.blog_below, 1, 100, 5),
+      n(body.blog_batch, 1, 100, 10),
+      n(body.blog_target, 5, 1000, 100),
       siteId,
     );
     // A new target applies to the seeds still growing.
@@ -4602,7 +4617,9 @@ export function buildServer(
     const report = await autoKeywordsRound(getSite(siteId)!, liveAutoKeywordsDeps(settings, encryptionKey), new Date(), true);
     return redirect(reply, '/auto-keywords', report.error
       ? { kind: 'error', message: `Round failed: ${report.error}` }
-      : { kind: 'ok', message: `${report.moved} moved to Keywords, ${report.grown} new in the reserve${report.seed ? ` from “${report.seed}”` : ''}.` });
+      : { kind: 'ok', message: `${report.moved} moved to Keywords, ${report.grown} new in the reserve${report.seed ? ` from “${report.seed}”` : ''}.`
+          + (report.blog ? ` Blog: ${report.blog.moved} question(s) moved, ${report.blog.grown} new.` : '')
+          + (report.blogError ? ` Blog failed: ${report.blogError}` : '') });
   });
 
   app.post('/auto-keywords/:id/seeds', async (request, reply) => {
@@ -4639,7 +4656,7 @@ export function buildServer(
   app.get('/auto-keywords/seed/:id', async (request, reply) => {
     const seed = getSeed(siteParam(request));
     if (!seed) return redirect(reply, '/auto-keywords', { kind: 'error', message: 'Seed not found' });
-    return page(reply, `Seed ${seed.seed}`, '/auto-keywords', seedPage(seed, getSite(seed.site_id)?.domain ?? '', reserveOfSeed(seed.id)));
+    return page(reply, `Seed ${seed.seed}`, '/auto-keywords', seedPage(seed, getSite(seed.site_id)?.domain ?? '', reserveOfSeed(seed.id), blogReserveOfSeed(seed.id)));
   });
 
   app.post('/research/import', async (request, reply) => {

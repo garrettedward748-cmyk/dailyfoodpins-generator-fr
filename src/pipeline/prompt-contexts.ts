@@ -149,6 +149,14 @@ export const STEP_CONTEXTS: Record<string, Record<string, unknown>> = {
     blogShape: blogShape(null),
     style: styleBlocks('us'),
   },
+  'blog-splinter': {
+    site: { name: 'n', domain: 'example.com' },
+    seed: 'brownies',
+    recipes: '- Fudgy Brownies (0 articles so far)',
+    existing: '- Can you freeze brownies?',
+    count: 15,
+    contentRule: '',
+  },
   'blog-questions': {
     site: { name: 'n' },
     recipes: '- t',

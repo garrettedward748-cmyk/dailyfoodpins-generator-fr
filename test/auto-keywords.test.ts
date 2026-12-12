@@ -183,6 +183,7 @@ describe('auto keywords: the page', () => {
     const out = autoKeywordsPage([{
       id: s.id, domain: s.domain, on: true, splinterOn: true, niche: 'dessert', below: 3, batch: 4, target: 300,
       waiting: 0, reserve: { waiting: 30, moved: 0, dropped: 0 }, seeds: listSeeds(site), report: null,
+      blog: { enabled: true, on: true, below: 5, batch: 10, target: 100, queued: 0, reserve: { waiting: 0, moved: 0, dropped: 0 } },
     }]).value;
     expect(out).toContain('Proposed seeds for this new site:</strong> brownies, cookies');
     expect(out).toContain(`action="/auto-keywords/seed/${listSeeds(site)[0]!.id}/accept"`);

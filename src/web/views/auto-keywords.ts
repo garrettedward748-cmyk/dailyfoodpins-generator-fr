@@ -1,5 +1,6 @@
 import { html, raw, type Html } from './layout.js';
 import type { AutoKeywordsReport, ReserveRow, SeedRow } from '../../research/auto-keywords.js';
+import type { BlogReserveRow } from '../../research/blog-splinter.js';
 
 /** Content -> Auto keywords: one card per site. */
 export interface AutoKeywordsSiteView {
@@ -13,8 +14,17 @@ export interface AutoKeywordsSiteView {
   target: number;
   waiting: number;
   reserve: { waiting: number; moved: number; dropped: number };
-  seeds: SeedRow[];
+  seeds: (SeedRow & { q_made?: number })[];
   report: AutoKeywordsReport | null;
+  blog: {
+    enabled: boolean;
+    on: boolean;
+    below: number;
+    batch: number;
+    target: number;
+    queued: number;
+    reserve: { waiting: number; moved: number; dropped: number };
+  };
 }
 
 const SOURCE: Record<SeedRow['source'], string> = {
@@ -45,7 +55,7 @@ function seedRows(site: AutoKeywordsSiteView): Html {
   const shown = site.seeds.filter((s) => s.status !== 'rejected').slice(0, 60);
   if (shown.length === 0) return html`<p class="muted small">No seeds yet: the next round picks the first one.</p>`;
   return html`<table>
-    <thead><tr><th>Seed</th><th>From</th><th>State</th><th>Keywords</th><th></th></tr></thead>
+    <thead><tr><th>Seed</th><th>From</th><th>State</th><th>Keywords</th><th>Blog questions</th><th></th></tr></thead>
     <tbody>
       ${shown.map((s) => html`<tr>
         <td><a href="/auto-keywords/seed/${s.id}">${s.seed}</a>${s.topic && s.topic !== s.seed ? html` <span class="muted small">→ group “${s.topic}”</span>` : raw('')}
@@ -53,6 +63,7 @@ function seedRows(site: AutoKeywordsSiteView): Html {
         <td class="small">${SOURCE[s.source] ?? s.source}</td>
         <td>${STATUS[s.status]}${s.status === 'pending' ? html` <span class="small muted">accepted ${until(s.approve_by)}</span>` : raw('')}</td>
         <td class="small">${s.made} / ${s.target}</td>
+        <td class="small">${s.q_made ?? 0} / ${site.blog.target}</td>
         <td class="row wrap">
           ${s.status === 'pending'
             ? html`<form method="post" action="/auto-keywords/seed/${s.id}/accept"><button class="small primary">Accept</button></form>`
@@ -73,6 +84,8 @@ function reportLine(r: AutoKeywordsReport | null): Html {
     ${r.error ? html`<span class="badge error">failed</span> ${r.error} · ` : raw('')}
     ${r.moved} moved to Keywords · ${r.grown} new in the reserve${r.seed ? ` (seed “${r.seed}”)` : ''}
     ${r.proposed?.length ? ` · proposed: ${r.proposed.join(', ')}` : ''}
+    ${r.blog ? ` · Blog: ${r.blog.moved} moved, ${r.blog.grown} new${r.blog.seed ? ` (“${r.blog.seed}”)` : ''}` : ''}
+    ${r.blogError ? html` · <span class="badge error">Blog failed</span> ${r.blogError}` : raw('')}
     ${r.notes.length ? html`<br />${r.notes.slice(0, 4).join(' · ')}` : raw('')}</span>`;
 }
 
@@ -98,6 +111,17 @@ function siteCard(s: AutoKeywordsSiteView): Html {
         <div class="field"><label>Refill when fewer than</label><input type="number" min="1" max="200" name="below" value="${s.below}" /></div>
         <div class="field"><label>Keywords per refill</label><input type="number" min="1" max="200" name="batch" value="${s.batch}" /></div>
         <div class="field"><label>Keywords per seed</label><input type="number" min="10" max="1000" name="target" value="${s.target}" /></div>
+      </div>
+      <div class="row wrap" style="margin-top:6px">
+        <label class="inline-check"><input type="checkbox" name="blog" value="1" ${checked(s.blog.on)} /> Blog Splinter (split each seed into the questions people ask about it)</label>
+        <span class="small muted">${s.blog.enabled
+          ? `${s.blog.queued} question(s) queued in Blog · reserve ${s.blog.reserve.waiting} ready, ${s.blog.reserve.moved} used`
+          : 'the blog is off for this site (Content → Blog): no questions are made'}</span>
+      </div>
+      <div class="field-row" style="margin-top:10px">
+        <div class="field"><label>Blog: refill when fewer than</label><input type="number" min="1" max="100" name="blog_below" value="${s.blog.below}" /></div>
+        <div class="field"><label>Questions per refill</label><input type="number" min="1" max="100" name="blog_batch" value="${s.blog.batch}" /></div>
+        <div class="field"><label>Questions per seed</label><input type="number" min="5" max="1000" name="blog_target" value="${s.blog.target}" /></div>
       </div>
       <div class="row wrap">
         <button type="submit" class="primary small">Save</button>
@@ -126,10 +150,16 @@ export function autoKeywordsPage(sites: AutoKeywordsSiteView[]): Html {
       your keyword groups, the niche's dish families, then the Pinterest boards. A new site's first seeds wait for you
       and are accepted by themselves after 48 hours.
     </p>
+    <p class="help">
+      <strong>Blog Splinter</strong> does the same for the blog: each seed is split into the questions people ask Google
+      about it (storage, swaps, mistakes, tools, occasions, comparisons), each tied to one of its recipes already on the
+      site, since the article links to it. They move to Blog when fewer than its limit are queued, and no dish gets more
+      articles than the blog's “limit articles per dish”.
+    </p>
     ${sites.length ? sites.map(siteCard) : html`<p class="muted">No sites yet.</p>`}`;
 }
 
-export function seedPage(seed: SeedRow, domain: string, rows: ReserveRow[]): Html {
+export function seedPage(seed: SeedRow, domain: string, rows: ReserveRow[], questions: BlogReserveRow[] = []): Html {
   const badge = (r: ReserveRow) =>
     r.status === 'moved' ? html`<span class="badge ok">in Keywords</span>`
       : r.status === 'dropped' ? html`<span class="badge muted">dropped</span>`
@@ -147,5 +177,17 @@ export function seedPage(seed: SeedRow, domain: string, rows: ReserveRow[]): Htm
           <td class="small muted">${r.notes.split('\n').join(' · ')}</td>
         </tr>`)}
       </tbody>
-    </table>`;
+    </table>
+    ${questions.length ? html`<h2 style="margin-top:20px">Blog questions</h2>
+    <table>
+      <thead><tr><th>Question</th><th>Recipe</th><th>Google</th><th>State</th></tr></thead>
+      <tbody>
+        ${questions.map((q) => html`<tr>
+          <td>${q.question}</td>
+          <td class="small">${q.recipe}</td>
+          <td class="small">${q.seen === null ? '?' : q.seen ? 'searched' : 'not seen'}</td>
+          <td>${q.status === 'moved' ? html`<span class="badge ok">in Blog</span>` : q.status === 'dropped' ? html`<span class="badge muted">dropped</span>` : html`<span class="badge">reserve</span>`}</td>
+        </tr>`)}
+      </tbody>
+    </table>` : raw('')}`;
 }

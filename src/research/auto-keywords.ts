@@ -20,6 +20,10 @@ import { TelegramClient } from '../integrations/telegram.js';
 import { createLogger, errorMessage } from '../lib/logger.js';
 import type { Settings } from '../settings.js';
 import { serperStateIn } from './auto.js';
+import { blogSplinterRound, type BlogRoundResult, type BlogSplinterDeps } from './blog-splinter.js';
+import { clusterCap } from '../blog/engine.js';
+import { siteApiFor } from '../integrations/site-api-for.js';
+import { siteSecrets } from '../db/repos.js';
 import {
   autocomplete,
   filterWithModel,
@@ -109,6 +113,9 @@ export interface AutoKeywordsReport {
   approved?: number;
   notes: string[];
   error?: string;
+  /** Blog Splinter's part, when the site's blog and Blog Splinter are on. */
+  blog?: BlogRoundResult;
+  blogError?: string;
 }
 
 /* -- Seeds ------------------------------------------------------------------ */
@@ -279,9 +286,9 @@ export function readSplinterAnswer(answer: string, known: DishIndex, seed: strin
 }
 
 /** Does Google's search bar know the keyword (whole, or its first 4 or 3 words)? null when it cannot be asked. */
-export async function googleKnowsTitle(title: string, ask: (q: string) => Promise<string[]> = autocomplete): Promise<boolean | null> {
+export async function googleKnowsTitle(title: string, ask: (q: string) => Promise<string[]> = autocomplete, minWords = 2): Promise<boolean | null> {
   const words = title.toLowerCase().split(' ').filter(Boolean);
-  const tries = [...new Set([words.join(' '), words.slice(0, 4).join(' '), words.slice(0, 3).join(' ')])].filter((t) => t.split(' ').length >= 2);
+  const tries = [...new Set([words.join(' '), words.slice(0, 4).join(' '), words.slice(0, 3).join(' ')])].filter((t) => t.split(' ').length >= minWords);
   try {
     for (const start of tries) {
       const said = await ask(start);
@@ -307,6 +314,8 @@ export interface AutoKeywordsDeps {
   /** Google knows this search: true / false / null (not asked). */
   googleKnows(title: string): Promise<boolean | null>;
   notify(text: string): Promise<void>;
+  /** Blog Splinter's needs; without them the blog part is left out. */
+  blog?: BlogSplinterDeps;
 }
 
 /** The owner's board map groups and boards, over every Pinterest account of the site. */
@@ -517,8 +526,17 @@ export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, n
   } catch (err) {
     report.error = errorMessage(err);
   }
+  // The blog's questions, apart: a recipe failure does not stop them, nor the reverse.
+  const blogOn = get<{ yes: number }>('SELECT blog_enabled * blog_splinter_on AS yes FROM sites WHERE id = ?', site.id)?.yes;
+  if (blogOn && deps.blog) {
+    try {
+      report.blog = await blogSplinterRound(site, deps.blog, report.notes);
+    } catch (err) {
+      report.blogError = errorMessage(err);
+    }
+  }
   saveReport(site.id, report);
-  if (report.moved || report.grown || report.error) {
+  if (report.moved || report.grown || report.error || report.blog?.moved || report.blog?.grown || report.blogError) {
     log.info(`auto keywords ${site.domain}: ${JSON.stringify({ ...report, notes: report.notes.slice(0, 3) })}`);
   }
   return report;
@@ -575,6 +593,16 @@ export function liveAutoKeywordsDeps(settings: Settings, key: Buffer): AutoKeywo
       return names;
     },
     googleKnows: (title) => googleKnowsTitle(title),
+    blog: {
+      async blogSplinter(variables) {
+        const model = modelFor('blog-splinter') === PROMPT_MODELS['blog-splinter']?.model ? modelFor('blog-questions') : modelFor('blog-splinter');
+        return (await askPrompt(settings, key, 'blog-splinter', variables, { model })).content;
+      },
+      siteContent: async (site) => siteApiFor(site, siteSecrets(site, key).apiToken).getContent(),
+      clusterCap: () => clusterCap(settings),
+      // A question's first words alone ("can you freeze") would always be known: four at least.
+      googleKnows: (q) => googleKnowsTitle(q.replace(/\?$/, ''), autocomplete, 4),
+    },
     async notify(text) {
       if (!settings.getBool('telegram_enabled')) return;
       await new TelegramClient(settings.get('telegram_bot_token'), settings.get('telegram_chat_id')).sendMessage(text);

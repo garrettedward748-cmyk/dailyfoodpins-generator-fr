@@ -1529,6 +1529,35 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: '071-blog-splinter',
+    description: 'Auto keywords: Blog Splinter, a reserve of blog questions grown from the same seeds',
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS blog_reserve (
+          id               INTEGER PRIMARY KEY AUTOINCREMENT,
+          site_id          INTEGER NOT NULL REFERENCES sites (id) ON DELETE CASCADE,
+          seed_id          INTEGER REFERENCES splinter_seeds (id) ON DELETE CASCADE,
+          question         TEXT    NOT NULL,
+          recipe           TEXT    NOT NULL DEFAULT '',
+          notes            TEXT    NOT NULL DEFAULT '',
+          seen             INTEGER,
+          status           TEXT    NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'moved', 'dropped')),
+          blog_question_id INTEGER,
+          created_at       TEXT    NOT NULL DEFAULT (datetime('now')),
+          moved_at         TEXT,
+          UNIQUE (site_id, question)
+        );
+        CREATE INDEX IF NOT EXISTS idx_blog_reserve_site_status ON blog_reserve (site_id, status);
+      `);
+      addColumn(db, 'splinter_seeds', 'q_made', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn(db, 'splinter_seeds', 'q_dry', 'INTEGER NOT NULL DEFAULT 0');
+      addColumn(db, 'sites', 'blog_splinter_on', 'INTEGER NOT NULL DEFAULT 1');
+      addColumn(db, 'sites', 'blog_refill_below', 'INTEGER NOT NULL DEFAULT 5');
+      addColumn(db, 'sites', 'blog_refill_batch', 'INTEGER NOT NULL DEFAULT 10');
+      addColumn(db, 'sites', 'blog_splinter_target', 'INTEGER NOT NULL DEFAULT 100');
+    },
+  },
 ];
 
 /* -- The runner ----------------------------------------------------------- */

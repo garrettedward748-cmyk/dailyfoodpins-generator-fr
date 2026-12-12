@@ -50,7 +50,7 @@ export const GEMINI_STAGES: GeminiStage[] = [
   {
     title: 'Blog and site pages',
     about: 'Blog articles and questions, site pages, extra posts.',
-    prompts: ['blog-article', 'blog-questions', 'site-page', 'site-page-facts', 'extra-post'],
+    prompts: ['blog-article', 'blog-questions', 'blog-splinter', 'site-page', 'site-page-facts', 'extra-post'],
   },
   {
     title: 'Research and housekeeping',

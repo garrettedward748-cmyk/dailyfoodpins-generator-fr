@@ -101,6 +101,12 @@
   "format": "json",
   "hasSystem": true
  },
+ "blog-splinter": {
+  "sourceNode": "Auto keywords: Blog Splinter a seed into questions",
+  "model": "gpt-oss:120b",
+  "format": "json",
+  "hasSystem": false
+ },
  "blog-questions": {
   "sourceNode": "Blog questions",
   "model": "gpt-oss:120b",
