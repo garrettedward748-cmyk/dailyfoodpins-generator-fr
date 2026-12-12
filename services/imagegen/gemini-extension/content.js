@@ -60,7 +60,33 @@
   // How much the conversation shows: it grows while Gemini thinks or writes, whatever its markup.
   const chatSize = () => (($('chat-window') || $('main') || document.body).innerText || '').length;
   const isDisabled = (b) => !b || b.disabled || b.getAttribute('aria-disabled') === 'true';
-  const responses = () => $$('model-response');
+  // Gemini's replies. Its own tag first; when a layout has none, the reply's inner parts, each
+  // counted once (the outermost of them).
+  const REPLY_PARTS = 'response-container, model-response-content, structured-content-container, .model-response-text, message-content';
+  const responses = () => {
+    const own = $$('model-response');
+    if (own.length) return own;
+    const parts = $$(REPLY_PARTS).filter((el) => !el.parentElement?.closest(REPLY_PARTS) && !el.closest('user-query'));
+    if (parts.length) return parts;
+    // Last resort, whatever the markup: each reply has its own Copy button under it (a prompt's is
+    // "Copy prompt"). The reply is the nearest box around that button holding its text.
+    const chatArea = $('chat-window-content') || $('chat-window') || $('main') || document.body;
+    return $$('button', chatArea)
+      .filter((b) => /^copy( response)?$/i.test(labelOf(b)) && !b.closest('user-query, input-area-v2, input-container'))
+      .map((b) => {
+        let n = b.parentElement;
+        while (n && n !== chatArea && (n.innerText || '').trim().length < 20) n = n.parentElement;
+        return n && n !== chatArea ? n : null;
+      })
+      .filter((n, i, list) => n && list.indexOf(n) === i);
+  };
+  // What the conversation is made of, for an error: its custom elements, outermost first.
+  const chatShape = () => {
+    const area = $('chat-window-content') || $('chat-window') || $('main');
+    if (!area) return 'no chat area';
+    const tags = [...new Set($$('*', area).map((e) => e.tagName.toLowerCase()).filter((t) => t.includes('-')))];
+    return `chat elements: ${tags.slice(0, 25).join(',') || 'none'}; text: ${(area.innerText || '').length} chars`;
+  };
   const conversationId = () => (location.pathname.match(/\/app\/([A-Za-z0-9_-]+)/) || [])[1] || null;
 
   // ── who is signed in ───────────────────────────────────────────────────────
@@ -434,7 +460,7 @@
         const send = sendButton();
         fail('TIMEOUT', `Gemini did not start answering [prompt left in the box: ${left.length} chars; `
           + `send: ${send ? `${labelOf(send) || send.className}${isDisabled(send) ? ' (disabled)' : ''}` : 'none'}; `
-          + `replies on the page: ${responses().length}; page ${location.pathname}]`);
+          + `replies on the page: ${responses().length}; page ${location.pathname}; ${chatShape()}]`);
       }
       // Thinking out loud first (a thinking model) is working, not stuck.
       const thinking = r && ($('model-thoughts', r)?.innerText || '').trim();
