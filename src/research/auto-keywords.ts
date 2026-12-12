@@ -120,7 +120,23 @@ export interface AutoKeywordsReport {
   blogError?: string;
   /** Audience boards proposed this round, and for which seed. */
   boards?: { seed: string; proposed: number };
+  /** When growing last failed (the model could not answer): growing waits an hour after it. */
+  failedAt?: string;
+  blogFailedAt?: string;
 }
+
+/**
+ * After a failed grow, the next waits this long. A round runs every 10 minutes on every site,
+ * and each grow is a long prompt: retried that often while the model cannot answer, they kept
+ * Gemini busy and the articles waiting behind them.
+ */
+export const FAILED_PAUSE_MS = 60 * 60_000;
+
+/** No growing while this many times the refill threshold already waits: nothing needs it yet. */
+export const ENOUGH_WAITING = 3;
+
+const pausedSince = (at: string | undefined, now: Date): string | undefined =>
+  at && now.getTime() - Date.parse(at) < FAILED_PAUSE_MS ? at : undefined;
 
 /* -- Seeds ------------------------------------------------------------------ */
 
@@ -567,6 +583,9 @@ export function lastReport(site: Pick<SiteRow, 'auto_keywords_report'>): AutoKey
  */
 export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, now = new Date(), force = false): Promise<AutoKeywordsReport> {
   const report: AutoKeywordsReport = { at: now.toISOString(), waiting: 0, moved: 0, grown: 0, notes: [] };
+  const prev = lastReport(site);
+  const paused = force ? undefined : pausedSince(prev?.failedAt, now);
+  const blogPaused = force ? undefined : pausedSince(prev?.blogFailedAt, now);
   try {
     report.approved = approveDueSeeds(site.id, now);
 
@@ -601,7 +620,13 @@ export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, n
     // Grow: the seed being splintered goes on to its target; a new seed is
     // started only when the reserve runs low.
     const waitingReserve = reserveCounts(site.id).waiting;
-    if (waitingReserve < RESERVE_CAP) {
+    const enough = !force && report.waiting >= below * ENOUGH_WAITING;
+    if (paused) {
+      report.failedAt = paused;
+      report.notes.push(`growing paused until an hour after the last failure (${paused.slice(0, 16).replace('T', ' ')} UTC)`);
+    } else if (enough) {
+      report.notes.push(`not grown: ${report.waiting} keyword(s) already waiting`);
+    } else if (waitingReserve < RESERVE_CAP) {
       let seed = currentSeed(site.id);
       if (!seed && (force || reserveReady(site.id) < batch * 2) && !get("SELECT 1 FROM splinter_seeds WHERE site_id = ? AND status = 'pending'", site.id)) {
         const id = await nextSeed(site, deps, 'open', null, report.notes);
@@ -616,6 +641,7 @@ export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, n
     }
   } catch (err) {
     report.error = errorMessage(err);
+    report.failedAt = report.at;
   }
   // Audience boards: a seed with enough keywords without a board gets a proposal.
   if (deps.boardAudiences && !report.error) {
@@ -636,10 +662,12 @@ export async function autoKeywordsRound(site: SiteRow, deps: AutoKeywordsDeps, n
   const blogOn = get<{ yes: number }>('SELECT blog_enabled * blog_splinter_on AS yes FROM sites WHERE id = ?', site.id)?.yes;
   if (blogOn && deps.blog) {
     try {
-      report.blog = await blogSplinterRound(site, deps.blog, report.notes);
+      report.blog = await blogSplinterRound(site, deps.blog, report.notes, { force, paused: blogPaused });
     } catch (err) {
       report.blogError = errorMessage(err);
+      report.blogFailedAt = report.at;
     }
+    if (blogPaused && !report.blogFailedAt) report.blogFailedAt = blogPaused;
   }
   saveReport(site.id, report);
   if (report.moved || report.grown || report.error || report.blog?.moved || report.blog?.grown || report.blogError) {

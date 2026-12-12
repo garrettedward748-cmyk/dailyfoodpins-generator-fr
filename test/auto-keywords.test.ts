@@ -286,3 +286,32 @@ describe('auto keywords: audience boards', () => {
     expect(all<{ g: string }>("SELECT DISTINCT seed_keyword AS g FROM keywords WHERE seed_keyword <> 'lemon'").map((x) => x.g)).toEqual(['peach cobbler']);
   });
 });
+
+describe('auto keywords: pace', () => {
+  beforeEach(() => {
+    addPastedKeywords(['Lemon Bars'], 'lemon', [site]);
+  });
+
+  it('waits an hour after a failed grow before asking the model again', async () => {
+    const failing = deps({ splinter: async () => { throw new Error('Gemini could not answer'); } });
+    const first = await round(failing, new Date('2026-12-12T10:00:00Z'));
+    expect(first.error).toMatch(/Gemini/);
+    let calls = 0;
+    const counting = deps({ splinter: async (v) => { calls++; return answer(String(v.seed), Number(v.count)); } });
+    const soon = await round(counting, new Date('2026-12-12T10:30:00Z'));
+    expect(calls).toBe(0);
+    expect(soon.failedAt).toBe('2026-12-12T10:00:00.000Z');
+    await round(counting, new Date('2026-12-12T11:01:00Z'));
+    expect(calls).toBe(1);
+  });
+
+  it('grows nothing while plenty of keywords already wait, unless asked to', async () => {
+    addPastedKeywords(Array.from({ length: 12 }, (_, i) => `${word(i)} cake`), 'cake', [site]); // 13 waiting >= 3 x 3
+    const d = deps();
+    const r = await round(d);
+    expect(d.asked).toEqual([]);
+    expect(r.notes.join(' ')).toMatch(/already waiting/);
+    await round(d, new Date('2026-12-12T10:10:00Z'), true);
+    expect(d.asked.length).toBe(1);
+  });
+});

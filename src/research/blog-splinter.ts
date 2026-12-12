@@ -195,7 +195,12 @@ async function growBlog(site: SiteRow, deps: BlogSplinterDeps, target: number, n
 }
 
 /** Blog side of a round: refill Blog from its reserve, grow the reserve when it runs low. */
-export async function blogSplinterRound(site: SiteRow, deps: BlogSplinterDeps, notes: string[]): Promise<BlogRoundResult> {
+export async function blogSplinterRound(
+  site: SiteRow,
+  deps: BlogSplinterDeps,
+  notes: string[],
+  pace: { force?: boolean; paused?: string } = {},
+): Promise<BlogRoundResult> {
   const s = get<{ below: number; batch: number; target: number }>(
     'SELECT blog_refill_below AS below, blog_refill_batch AS batch, blog_splinter_target AS target FROM sites WHERE id = ?', site.id)!;
   const below = Math.max(1, s.below);
@@ -208,7 +213,12 @@ export async function blogSplinterRound(site: SiteRow, deps: BlogSplinterDeps, n
     if (r.dropped) notes.push(`${r.dropped} blog question(s) dropped: already planned`);
   }
   const ready = get<{ n: number }>(`SELECT COUNT(*) AS n ${READY}`, site.id)?.n ?? 0;
-  if (ready < batch * 2 && blogReserveCounts(site.id).waiting < RESERVE_CAP) {
+  // Not grown while the last failure is under an hour old, nor while Blog already has plenty.
+  if (pace.paused) {
+    notes.push(`blog growing paused until an hour after the last failure (${pace.paused.slice(0, 16).replace('T', ' ')} UTC)`);
+  } else if (!pace.force && result.queued >= below * 3) {
+    notes.push(`blog not grown: ${result.queued} question(s) already queued`);
+  } else if (ready < batch * 2 && blogReserveCounts(site.id).waiting < RESERVE_CAP) {
     const g = await growBlog(site, deps, Math.max(5, s.target), notes);
     result.grown = g.grown;
     result.seed = g.seed;

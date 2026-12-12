@@ -158,7 +158,9 @@ export async function chat(
     const budgetEnd = started + GEMINI_BUDGET_MS;
     for (let attempt = 1; attempt <= 3; attempt++) {
       const left = budgetEnd - Date.now();
-      if (left < 30_000) {
+      // Another try needs time for the page to answer: one with a minute or two left only ever
+      // failed ("no answer in 16s") and held Gemini meanwhile.
+      if (left < (attempt === 1 ? 30_000 : 150_000)) {
         geminiFailure ||= 'no time left in the step';
         break;
       }
