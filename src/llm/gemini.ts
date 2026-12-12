@@ -203,6 +203,8 @@ async function askOnce(request: ChatRequest, settings: Settings, client: GeminiC
       conversationId,
       images: false,
       timeoutS: Math.round((request.timeoutMs ?? 300_000) / 1000),
+      // Outside an article (keywords growing, research...) nothing waits on it: it gives way.
+      background: !key,
     });
     // The chat may be new (first prompt, or the old one was gone): remember the one answered in.
     if (key && reply.conversation_id && reply.conversation_id !== conversationId) {

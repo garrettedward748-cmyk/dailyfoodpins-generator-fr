@@ -47,7 +47,7 @@ describe('Gemini client', () => {
     const client = new GeminiClient({ baseUrl: `${BASE}/`, apiKey: 'k', pollIntervalMs: 1, fetchImpl });
     const got = await client.ask({ prompt: 'Hi', account: 'a@b.c', timeoutS: 120 });
     expect(got.text).toBe('Hello there');
-    expect(sent[0]).toEqual({ prompt: 'Hi', files: [], account: 'a@b.c', temporary: true, conversation_id: '', images: true, timeout_s: 120 });
+    expect(sent[0]).toEqual({ prompt: 'Hi', files: [], account: 'a@b.c', temporary: true, conversation_id: '', images: true, timeout_s: 120, background: false });
   });
 
   it("reports the page's own failure code", async () => {

@@ -54,6 +54,8 @@ class AskRequest(BaseModel):
     images: bool = True
     # The whole budget: Chrome starting, the page loading and Gemini answering.
     timeout_s: int = Field(default=300, ge=60, le=1800)
+    # No article waits on it: it gives way to the prompts one does.
+    background: bool = False
 
 
 platform = APIRouter(prefix="/v1/gemini", tags=["gemini"], dependencies=[Depends(require_api_key)])
@@ -78,6 +80,7 @@ async def ask(body: AskRequest) -> dict:
             "timeoutMs": (body.timeout_s - START_ALLOWANCE_S) * 1000,
         },
         timeout_s=body.timeout_s,
+        background=body.background,
     )
     # Started now rather than on the worker's next pass, which can be seconds away.
     if gemini_browser.enabled():

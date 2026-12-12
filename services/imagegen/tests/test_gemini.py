@@ -204,7 +204,7 @@ async def test_a_prompt_handed_out_too_often_is_failed(clock):
 def test_an_overdue_prompt_fails_and_lets_chrome_go(clock):
     q = gemini.get_queue()
     job = q.submit({"prompt": "x"}, timeout_s=60)
-    clock.now += 61
+    clock.now += 61 + gemini.QUEUE_WAIT_S  # its own time, and the wait for its turn
     q.sweep()
     assert job.status == "failed" and job.error.startswith("TIMEOUT")
     assert chrome._users == 0
@@ -227,3 +227,41 @@ def test_the_extension_counts_as_gone_when_it_stops_polling(clock):
     assert q.status()["extension_connected"] is True
     clock.now += gemini.EXTENSION_ALIVE_S + 1
     assert q.status()["extension_connected"] is False
+
+
+async def test_an_articles_prompt_goes_before_background_ones(clock):
+    q = gemini.get_queue()
+    grow = q.submit({"prompt": "keywords"}, timeout_s=300, background=True)
+    more = q.submit({"prompt": "questions"}, timeout_s=300, background=True)
+    article = q.submit({"prompt": "the recipe"}, timeout_s=300)
+    assert (await q.next_job(0)).id == article.id
+    assert (await q.next_job(0)).id == grow.id
+    assert (await q.next_job(0)).id == more.id
+
+
+async def test_the_wait_for_its_turn_is_not_counted_against_a_prompt(clock):
+    q = gemini.get_queue()
+    first = q.submit({"prompt": "long"}, timeout_s=300)
+    second = q.submit({"prompt": "next"}, timeout_s=300)
+    await q.next_job(0)
+    clock.now += 280  # the first takes nearly all its time
+    q.finish(first.id, True, {"text": "done"})
+    q.sweep()
+    assert second.status == "queued"
+    assert (await q.next_job(0)).id == second.id
+    clock.now += 250  # 530 s after it was asked, 250 s after it was taken
+    for _ in range(25):
+        q.beat(second.id)
+    q.sweep()
+    assert second.status == "running"
+    clock.now += 60
+    q.sweep()
+    assert second.status == "failed" and second.error.startswith("TIMEOUT")
+
+
+async def test_a_prompt_never_taken_is_given_up_after_its_wait(clock):
+    q = gemini.get_queue()
+    job = q.submit({"prompt": "x"}, timeout_s=300)
+    clock.now += 300 + gemini.QUEUE_WAIT_S + 1
+    q.sweep()
+    assert job.status == "failed"

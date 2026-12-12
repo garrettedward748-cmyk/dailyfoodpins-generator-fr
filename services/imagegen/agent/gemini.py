@@ -46,6 +46,11 @@ KEEP_FINISHED_S = 3600
 
 QUEUED, RUNNING, DONE, FAILED = "queued", "running", "done", "failed"
 
+#: How long a prompt may wait its turn on top of its own budget. Gemini answers one prompt at a
+#: time, so an article's prompt behind a long background one would otherwise run out of time
+#: before it was even typed. Its own budget starts when it is handed to the page.
+QUEUE_WAIT_S = 300
+
 
 @dataclass
 class GeminiJob:
@@ -59,6 +64,9 @@ class GeminiJob:
     deliveries: int = 0
     finished_at: float = 0.0
     holds_chrome: bool = False
+    # A background prompt (no article waiting on it: keyword growing, say) gives way to the rest.
+    background: bool = False
+    timeout_s: float = 0.0
 
     def public(self) -> dict:
         return {"id": self.id, "status": self.status, "result": self.result, "error": self.error}
@@ -75,8 +83,11 @@ class GeminiQueue:
 
     # -- the platform's side ------------------------------------------------
 
-    def submit(self, payload: dict, timeout_s: float) -> GeminiJob:
-        job = GeminiJob(id=str(uuid.uuid4()), payload=payload, deadline=time.monotonic() + timeout_s)
+    def submit(self, payload: dict, timeout_s: float, background: bool = False) -> GeminiJob:
+        job = GeminiJob(
+            id=str(uuid.uuid4()), payload=payload, deadline=time.monotonic() + timeout_s + QUEUE_WAIT_S,
+            background=background, timeout_s=timeout_s,
+        )
         # Claimed before anything can await, so the idle stop cannot land in between.
         # With Gemini's own browser on, Flow's browser has nothing to do with it.
         from agent import gemini_browser
@@ -119,13 +130,20 @@ class GeminiQueue:
         while True:
             self.last_poll = time.monotonic()
             self.sweep()
-            while self._order:
-                job = self.jobs.get(self._order.popleft())
-                if job and job.status == QUEUED:
-                    job.status = RUNNING
-                    job.deliveries += 1
-                    job.last_beat = time.monotonic()
-                    return job
+            # Prompts an article is waiting on first, in order; background ones after them.
+            waiting = [i for i in self._order if (j := self.jobs.get(i)) and j.status == QUEUED]
+            self._order = deque(waiting)
+            pick = next((i for i in waiting if not self.jobs[i].background), waiting[0] if waiting else None)
+            if pick:
+                self._order.remove(pick)
+                job = self.jobs[pick]
+                job.status = RUNNING
+                job.deliveries += 1
+                job.last_beat = time.monotonic()
+                if job.deliveries == 1:
+                    # Its own budget from now: the wait for its turn is not counted against it.
+                    job.deadline = min(job.deadline, time.monotonic() + job.timeout_s) if job.timeout_s else job.deadline
+                return job
             remaining = end - time.monotonic()
             if remaining <= 0:
                 return None

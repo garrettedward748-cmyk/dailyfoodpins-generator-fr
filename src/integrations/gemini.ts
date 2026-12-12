@@ -30,7 +30,12 @@ export interface GeminiAsk {
   images?: boolean;
   /** The whole budget: the browser starting, the page loading and Gemini answering. */
   timeoutS?: number;
+  /** No article waits on it: the service answers the prompts one does first. */
+  background?: boolean;
 }
+
+/** How long the service lets a prompt wait for its turn, on top of its own budget. */
+export const QUEUE_WAIT_S = 300;
 
 export interface GeminiImage {
   url: string;
@@ -174,6 +179,7 @@ export class GeminiClient {
         conversation_id: ask.conversationId ?? '',
         images: ask.images ?? true,
         timeout_s: Math.min(1800, Math.max(60, Math.round(ask.timeoutS ?? DEFAULT_TIMEOUT_S))),
+        background: ask.background ?? false,
       }),
     });
     return job.id;
@@ -193,7 +199,7 @@ export class GeminiClient {
     const id = await this.submit(ask);
     const interval = this.options.pollIntervalMs ?? 2_000;
     // The service enforces the prompt's own deadline; this one only covers the service going quiet.
-    const deadline = Date.now() + (ask.timeoutS ?? DEFAULT_TIMEOUT_S) * 1000 + 30_000;
+    const deadline = Date.now() + ((ask.timeoutS ?? DEFAULT_TIMEOUT_S) + QUEUE_WAIT_S) * 1000 + 30_000;
     let misses = 0;
 
     while (Date.now() < deadline) {
