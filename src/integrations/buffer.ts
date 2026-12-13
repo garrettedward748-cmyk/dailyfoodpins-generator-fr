@@ -7,6 +7,9 @@ import { createLogger, errorMessage } from '../lib/logger.js';
 
 const ENDPOINT = 'https://api.buffer.com';
 
+/** The opening of a createPost's input, where `aiAssisted` is written in. */
+const AI_POST = /(createPost\(\s*input:\s*\{)/;
+
 export interface BufferBoard {
   serviceId: string;
   name: string;
@@ -123,7 +126,29 @@ export class BufferClient {
     return value;
   }
 
+  /**
+   * Every post says it was made with AI (`aiAssisted`, Buffer's own field on
+   * any post): the recipes, pictures and reels are generated, and Facebook
+   * treats an undisclosed one worse. Facebook's metadata has no AI flag of its
+   * own in Buffer's API (Instagram, YouTube and TikTok do, and set it too).
+   * Should Buffer ever refuse the field, the post goes out without it, and
+   * this client stops sending it: a label is not worth a post.
+   */
+  private static aiAssistedRefused = false;
+
   private async graphql<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
+    if (BufferClient.aiAssistedRefused || !AI_POST.test(query)) return this.send<T>(query, variables);
+    try {
+      return await this.send<T>(query.replace(AI_POST, '$1\n      aiAssisted: true'), variables);
+    } catch (error) {
+      if (!(error instanceof BufferError) || !/aiAssisted/.test(error.message)) throw error;
+      log.warn(`Buffer refused "aiAssisted"; posts go out without it: ${error.message.slice(0, 200)}`);
+      BufferClient.aiAssistedRefused = true;
+      return this.send<T>(query, variables);
+    }
+  }
+
+  private async send<T>(query: string, variables?: Record<string, unknown>): Promise<T> {
     const response = await fetch(ENDPOINT, {
       method: 'POST',
       headers: {
