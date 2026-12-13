@@ -75,7 +75,9 @@
       .filter((b) => /^copy( response)?$/i.test(labelOf(b)) && !b.closest('user-query, input-area-v2, input-container'))
       .map((b) => {
         let n = b.parentElement;
-        while (n && n !== chatArea && (n.innerText || '').trim().length < 20) n = n.parentElement;
+        // Words, not icon names: the row of buttons the Copy button sits in reads "thumb_up
+        // thumb_down content_copy..." and was taken for the reply (2026-12-13).
+        while (n && n !== chatArea && wordsOf(n).length < 20) n = n.parentElement;
         return n && n !== chatArea ? n : null;
       })
       .filter((n, i, list) => n && list.indexOf(n) === i);
@@ -85,7 +87,8 @@
   // handed over blank. The part holding the most text wins, Gemini's thinking aside; with no part
   // holding any, the reply as a whole.
   const TEXT_PARTS = '.markdown, message-content, .model-response-text, structured-content-container, model-response-content';
-  const wordsOf = (el) => (el?.innerText || '').trim();
+  // A box's words as the answer would be read: buttons and icons left out (an icon's name is its text).
+  const wordsOf = (el) => (el ? toMarkdown(el).replace(/\s+/g, ' ').trim() : '');
   const replyBody = (resp) => {
     let best = null;
     let most = 0;
@@ -260,6 +263,8 @@
 
   // ── output ─────────────────────────────────────────────────────────────────
   const SKIP = new Set(['button', 'mat-icon', 'gem-icon', 'style', 'script', 'sources-list', 'message-actions', 'thinking-overlay']);
+  // Icon fonts write the icon's name as text ("thumb_up"): never part of an answer.
+  const ICONS = '.google-symbols, [class*="material-symbols"], [class*="material-icons"], [role="toolbar"]';
 
   function codeBlockInfo(block) {
     const pre = $('pre', block);
@@ -273,7 +278,7 @@
     if (node.nodeType !== 1) return '';
     const tag = node.tagName.toLowerCase();
     // .attachment-container holds Gemini's follow-up suggestion chips, not the answer.
-    if (SKIP.has(tag) || node.classList.contains('attachment-container') || node.hidden) return '';
+    if (SKIP.has(tag) || node.classList.contains('attachment-container') || node.hidden || node.matches(ICONS)) return '';
     const kids = () => [...node.childNodes].map((c) => toMarkdown(c, inPre)).join('');
     const h = tag.match(/^h([1-6])$/);
     if (h) return `\n\n${'#'.repeat(+h[1])} ${kids().trim()}\n\n`;
@@ -363,9 +368,7 @@
 
   async function extract(resp, withImages) {
     const body = replyBody(resp);
-    let markdown = toMarkdown(body).replace(/\n{3,}/g, '\n\n').trim();
-    // Words on the page that the markdown walk did not reach (markup it skips): taken as plain text.
-    if (!markdown) markdown = wordsOf(body);
+    const markdown = toMarkdown(body).replace(/\n{3,}/g, '\n\n').trim();
     return {
       conversation_id: conversationId(),
       text: plainText(markdown),
