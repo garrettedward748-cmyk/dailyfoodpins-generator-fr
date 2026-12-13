@@ -80,6 +80,23 @@
       })
       .filter((n, i, list) => n && list.indexOf(n) === i);
   };
+  // Where a reply's words are. Not simply its first .markdown: on some accounts' layout (khalil's,
+  // 2026-12-13) that one is there but empty and the words sit in another part, so the answer was
+  // handed over blank. The part holding the most text wins, Gemini's thinking aside; with no part
+  // holding any, the reply as a whole.
+  const TEXT_PARTS = '.markdown, message-content, .model-response-text, structured-content-container, model-response-content';
+  const wordsOf = (el) => (el?.innerText || '').trim();
+  const replyBody = (resp) => {
+    let best = null;
+    let most = 0;
+    for (const part of $$(TEXT_PARTS, resp)) {
+      if (part.closest('model-thoughts')) continue;
+      const size = wordsOf(part).length;
+      if (size > most) { best = part; most = size; }
+    }
+    return best || resp;
+  };
+  const replyWords = (resp) => (resp ? wordsOf(replyBody(resp)) : '');
   // What the conversation is made of, for an error: its custom elements, outermost first.
   const chatShape = () => {
     const area = $('chat-window-content') || $('chat-window') || $('main');
@@ -345,8 +362,10 @@
   }
 
   async function extract(resp, withImages) {
-    const body = $('.markdown', resp) || $('message-content', resp) || resp;
-    const markdown = toMarkdown(body).replace(/\n{3,}/g, '\n\n').trim();
+    const body = replyBody(resp);
+    let markdown = toMarkdown(body).replace(/\n{3,}/g, '\n\n').trim();
+    // Words on the page that the markdown walk did not reach (markup it skips): taken as plain text.
+    if (!markdown) markdown = wordsOf(body);
     return {
       conversation_id: conversationId(),
       text: plainText(markdown),
@@ -394,7 +413,7 @@
       const after = asked && reply && (asked.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING);
       // Only an answer never handed over: one already handed over and asked
       // again was not good enough (not JSON, say), and is asked anew.
-      if (same && after && !stopButton() && flat(($('.markdown', reply) || reply).innerText) && !handedOver(reply)) {
+      if (same && after && !stopButton() && flat(replyWords(reply)) && !handedOver(reply)) {
         const result = await extract(reply, images);
         noteHandedOver(reply);
         return { ...result, account: email, temporary: temp, continued, reused: true };
@@ -434,7 +453,7 @@
     let grewAt = Date.now();
     for (;;) {
       const r = isNew();
-      const words = r ? (($('.markdown', r) || $('message-content', r))?.innerText || '').trim() : '';
+      const words = replyWords(r);
       if (words) break;
       const waited = Date.now() - sentAt;
       // The page still changing is Gemini at work (thinking, writing) even when its Stop button is
@@ -515,8 +534,15 @@
       }
       await sleep(400);
     }
-    const result = await extract(responses().at(-1), images);
-    noteHandedOver(responses().at(-1));
+    const last = responses().at(-1);
+    const result = await extract(last, images);
+    // Nothing read from a reply Gemini did write: said with what the page holds, so a layout the
+    // extension cannot read yet shows in the error rather than as a blank answer.
+    if (!result.markdown && !result.images.length) {
+      fail('EMPTY', `Gemini's reply was on the page but no words were read from it [reply: <${last?.tagName.toLowerCase() || 'none'}`
+        + ` class="${String(last?.className || '').slice(0, 80)}">, ${wordsOf(last).length} chars; replies on the page: ${responses().length}; ${chatShape()}]`);
+    }
+    noteHandedOver(last);
     return { ...result, account: email, temporary: temp, continued };
   }
 
