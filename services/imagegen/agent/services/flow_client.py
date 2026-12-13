@@ -1339,6 +1339,41 @@ class FlowClient:
                 return {"status": 200, "media_id": media_id, "video_url": urls["video_url"]}
         return None
 
+    #: More pictures than one submit can make, new on the page at once, is the
+    #: grid drawn anew (new addresses for old pictures), not this prompt's.
+    UI_PAGE_NEW_MAX = 4
+    #: Reads of one new tile before it is given up on.
+    UI_PAGE_TILE_TRIES = 3
+
+    async def _new_picture_on_page(self, page: dict, known: set, on_page_before: set,
+                                   tiles_before: set, tile_seen: dict) -> fb.GeneratedImage | None:
+        """The picture new on the page since the submit, or None.
+
+        First one the page names by address; else the first picture-sized tile
+        that was not there before -- Flow shows the newest first -- once it has
+        been seen on two looks (a spinner can be picture-sized too). Only while
+        this prompt is the one out: with two, "new" is either one's.
+        """
+        if not isinstance(page, dict):
+            return None
+        named = [image for image in self._images_of(page.get("images"))
+                 if image.media_id not in known and image.media_id not in on_page_before]
+        if named:
+            return named[0]
+        # A data: tile comes cut short: it cannot be read back from its key.
+        new = [src for src in page.get("tiles") or []
+               if isinstance(src, str) and src not in tiles_before and not src.startswith("data:")]
+        if not new or len(new) > self.UI_PAGE_NEW_MAX:
+            return None
+        src = new[0]
+        tile_seen[src] = tile_seen.get(src, 0) + 1
+        if tile_seen[src] < 2:
+            return None
+        picture = await self._tile_picture(src)
+        if not picture and tile_seen[src] >= 1 + self.UI_PAGE_TILE_TRIES:
+            tiles_before.add(src)
+        return picture
+
     async def _tile_result(self, kind: str, tile: dict, ids: set) -> dict | None:
         """A finished tile's result, or None while it is not to be had yet."""
         if kind == "video":
@@ -1400,6 +1435,12 @@ class FlowClient:
         deadline = started + poll_seconds
         ids: set = set()
         blank = lost = looks = 0
+        # What the page showed before the submit, for a picture whose own tiles
+        # never show it: then it is the one new picture on the page.
+        on_page_before = {mid for mid in submitted.get("pageImages") or [] if isinstance(mid, str)}
+        tiles_before = {src for src in submitted.get("pageTiles") or [] if isinstance(src, str)}
+        tile_seen: dict[str, int] = {}
+        page_working = False
         while time.monotonic() < deadline:
             await asyncio.sleep(UI_POLL_S)
             looks += 1
@@ -1443,6 +1484,15 @@ class FlowClient:
                             logger.info("Flow UI: job %s's tiles left the page; its picture was "
                                         "found in the project", job_id[:8])
                             return self._image_answer(fresh[0])
+                        # The listing can be unreadable (khalil, 2026-12-13: "no
+                        # Zzl0ze envelope"): the page is the other place to look.
+                        found = await self._new_picture_on_page(
+                            await self.ui_page_state(), known, on_page_before, tiles_before,
+                            tile_seen)
+                        if found:
+                            logger.info("Flow UI: job %s's tiles left the page; its picture was "
+                                        "read off the page", job_id[:8])
+                            return self._image_answer(found)
                 if lost >= self.UI_LOST_LOOKS and kind == "image":
                     return {"error": "no image appeared: this prompt's tiles left the page"}
                 continue
@@ -1485,8 +1535,13 @@ class FlowClient:
                                         "was a picture)", job_id[:8])
                             return found
 
-            done = [t for t in tiles if t.get("image") or t.get("video") or t.get("still")
-                    or (kind == "video" and t.get("big"))]
+            # A picture's tile is done once it holds the picture. A still or a
+            # clip under a picture's job is a tile it was wrongly given (seen on
+            # khalil 2026-12-13: [None, 'clip', 'still', 'still', 'still']):
+            # never a picture, it was read every look for ten minutes, 642
+            # times "Failed to fetch", and kept the wait going as if Flow worked.
+            done = [t for t in tiles if t.get("image") or (
+                kind == "video" and (t.get("video") or t.get("still") or t.get("big")))]
             for tile in done:
                 result = await self._tile_result(kind, tile, ids)
                 if result:
@@ -1496,7 +1551,20 @@ class FlowClient:
                 code = code_of_message(failed[0]) or answered_code(state.get("codes"), submitted_at)
                 return {"error": f"FLOW_UI_ERROR: {code + ': ' if code else ''}{failed[0]}"}
 
-            working = any(t.get("percent") is not None or t.get("queued") for t in tiles)
+            if kind == "image" and looks % 3 == 0 and self._watching <= 1:
+                # The tiles say nothing: the picture may still be on the page,
+                # under a tile the submit did not mark.
+                page = await self.ui_page_state()
+                page_working = bool(page.get("working"))
+                found = await self._new_picture_on_page(page, known, on_page_before,
+                                                        tiles_before, tile_seen)
+                if found:
+                    logger.info("Flow UI: job %s's tiles held no picture; it was read off the "
+                                "page", job_id[:8])
+                    return self._image_answer(found)
+
+            working = page_working or any(
+                t.get("percent") is not None or t.get("queued") for t in tiles)
             if working or done:
                 blank = 0
                 deadline = min(max(deadline, time.monotonic() + 60), started + UI_MAX_WAIT_S)

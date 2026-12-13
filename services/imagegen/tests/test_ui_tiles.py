@@ -79,6 +79,16 @@ class Tiles(FlowClient):
     async def get_media_urls_batch(self, media_id):
         return {"video_url": self._videos.get(media_id), "image_url": picture(media_id)}
 
+    async def ui_page_state(self):
+        pages = getattr(self, "pages", [{}])
+        return pages.pop(0) if len(pages) > 1 else pages[0]
+
+    async def _send_ui(self, method, params=None, timeout=None):
+        # The page reading a tile's picture: what each address gives back.
+        self.events.append(f"read {params.get('src', '')}")
+        read = getattr(self, "reads", {}).get(params.get("src"))
+        return read or {"error": "Failed to fetch"}
+
 
 @pytest.fixture(autouse=True)
 def no_waiting(monkeypatch):
@@ -248,3 +258,44 @@ def test_a_clip_whose_tile_left_before_showing_an_id_is_found_in_the_project():
 
     assert out == {"status": 200, "media_id": CLIP, "video_url": "https://v/clip.mp4"}
     assert len(client.submits) == 1
+
+
+# khalil, 2026-12-13: the submit marked an old clip and old stills as the
+# picture's tiles. The picture was made -- the page showed it first in the grid
+# -- but the job read the stills (no picture in them) for ten minutes and gave up.
+
+OLD_CLIP = {"percent": None, "image": None, "video": "https://flow.google.com/asb/old-clip",
+            "still": None, "ids": []}
+OLD_STILL = {"percent": None, "image": None, "video": None,
+             "still": "https://flow.google.com/asb/old-still", "ids": []}
+NEW_TILE = "https://flow.google.com/asb/the-new-picture"
+FULL_SIZE = {"dataUrl": "data:image/jpeg;base64,AAAA", "width": 768, "height": 1376}
+
+
+def test_a_picture_under_tiles_it_was_wrongly_given_is_read_off_the_page():
+    client = Tiles({"job-a": [[BLANK, OLD_CLIP, OLD_STILL, OLD_STILL]]},
+                   submit={"ok": True, "submitted": True, "tiles": 4, "submittedAt": 0,
+                           "pageTiles": ["https://flow.google.com/asb/old-1"]})
+    client.pages = [{"tiles": ["https://flow.google.com/asb/old-1"], "working": 1},
+                    {"tiles": [NEW_TILE, "https://flow.google.com/asb/old-1"]}]
+    client.reads = {NEW_TILE: FULL_SIZE}
+
+    out = asyncio.run(client.generate_images_ui("chicken", "P1", job_id="job-a"))
+
+    assert fife(out) == FULL_SIZE["dataUrl"]
+    # A still or a clip is never read as if it were the picture.
+    assert not [e for e in client.events if e.startswith("read ") and "old" in e]
+
+
+def test_a_redrawn_grid_is_not_taken_for_the_new_picture():
+    redrawn = [f"https://flow.google.com/asb/redrawn-{i}" for i in range(12)]
+    client = Tiles({"job-a": [[OLD_STILL]]},
+                   submit={"ok": True, "submitted": True, "tiles": 1, "submittedAt": 0,
+                           "pageTiles": []})
+    client.pages = [{"tiles": redrawn}]
+    client.reads = {src: FULL_SIZE for src in redrawn}
+
+    out = asyncio.run(client.generate_images_ui("chicken", "P1", job_id="job-a"))
+
+    assert "error" in out
+    assert not [e for e in client.events if e.startswith("read ")]
