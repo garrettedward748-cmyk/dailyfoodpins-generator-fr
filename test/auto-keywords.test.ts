@@ -212,7 +212,7 @@ describe('auto keywords: Pinterest', () => {
     await round(d);
     expect(offers).toEqual(['brownies']);
     expect(vars[0]!.pinterest).toBe('- brownies for a crowd');
-    expect(vars[0]!.language).toBe('English');
+    expect(vars[0]!.language).toBe('French');
     const rows = all<{ title: string; seen: number | null; seen_by: string | null }>('SELECT title, seen, seen_by FROM keyword_reserve');
     expect(rows.find((r) => r.title.startsWith('A'))).toMatchObject({ seen: 1, seen_by: 'Pinterest' });
     expect(rows.find((r) => r.title.startsWith('B'))).toMatchObject({ seen: 1, seen_by: 'Google' });

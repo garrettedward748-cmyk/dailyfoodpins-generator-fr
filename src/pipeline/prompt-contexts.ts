@@ -106,7 +106,7 @@ export const STEP_CONTEXTS: Record<string, Record<string, unknown>> = {
     halal: '',
   },
   'research-filter': { seed: 'pasta', items: '1. pasta carbonara\n2. pasta garage' },
-  splinter: { site: { name: 'n', domain: 'example.com' }, niche: 'dessert', language: 'English', seed: 'brownies', pinterest: '- brownies for a crowd', count: 30, existing: '- Fudgy Brownies', contentRule: '' },
+  splinter: { site: { name: 'n', domain: 'example.com' }, niche: 'dessert', language: 'French', seed: 'brownies', pinterest: '- brownies pour un goûter d\'anniversaire', count: 30, existing: '- Fudgy Brownies', contentRule: '' },
   'board-audiences': { site: { name: 'n', domain: 'example.com' }, seed: 'brownies', keywords: '- Brownies for a Crowd (Reader: party hosts)', existing: '- Brownie Recipes', count: '3 to 6' },
   'recipe-tools': { title: 'Lemon Bars', recipe: '{}' },
   'taxonomy-fill': {

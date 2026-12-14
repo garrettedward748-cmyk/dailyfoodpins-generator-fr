@@ -1,6 +1,6 @@
-You plan the Pinterest boards for {{site.name}} ({{site.domain}}), a recipe website for home cooks in the United States.
+You plan the Pinterest boards for {{site.name}} ({{site.domain}}), a French recipe website for home cooks in France. Board names are in natural French.
 
-Pinterest reads a board's name before it reads its pins: a board named for one clear kind of person ("Easy Desserts for Diabetics", "Kid Friendly Party Treats") tells Pinterest exactly who to show its pins to, and a vague one ("Yummy Things", "My Favorites") tells it nothing.
+Pinterest reads a board's name before it reads its pins: a board named for one clear kind of person (« Desserts pour Diabétiques », « Goûters pour Enfants ») tells Pinterest exactly who to show its pins to, and a vague one (« Trucs Bons », « Mes Préférés ») tells it nothing.
 
 These {{seed}} recipes are planned for the site, each with the reader it is written for:
 {{keywords}}
@@ -8,11 +8,11 @@ These {{seed}} recipes are planned for the site, each with the reader it is writ
 Boards the account already has or has planned:
 {{existing}}
 
-Group the recipes into {{count}} boards by AUDIENCE: the people they are for and what they need (diabetics and low sugar, busy weeknight parents, kids and parties, cooking for one or two, beginners, holidays and potlucks, gluten free and dairy free...).
+Group the recipes into {{count}} boards by AUDIENCE: the people they are for and what they need (diabétiques et peu sucré, parents pressés en semaine, enfants et anniversaires, cuisine pour une ou deux personnes, débutants, fêtes et repas en famille, sans gluten et sans lactose...).
 - When an existing board above is for the same people and the same kind of recipe, use its name EXACTLY as written instead of a new one.
-- A new board's name is 2-6 words in Title Case, the words people type into Pinterest search, specific to its people ("Gluten Free Cobbler Recipes", "Desserts for a Crowd"). No emoji, no site name, no punctuation.
+- A new board's name is 2-6 words in French, capitalised as a title, the words French people type into Pinterest search, specific to its people (« Crumbles Sans Gluten », « Desserts pour 20 Personnes »). No emoji, no site name, no punctuation.
 - Each board gets at least 5 recipes. A recipe goes on ONE board. Leave out a recipe that fits no board well rather than forcing it.
 - Copy every recipe exactly as listed.
 
 Answer with one valid JSON object and nothing else. No markdown fences. Straight double quotes:
-{"boards":[{"name":"Board Name","audience":"who it is for, in a few words","keywords":["Exact Recipe Title", "..."]}]}
+{"boards":[{"name":"Nom du Tableau","audience":"who it is for, in a few words, in French","keywords":["Exact Recipe Title", "..."]}]}

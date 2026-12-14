@@ -291,7 +291,8 @@ export function readSplinterAnswer(answer: string, known: DishIndex, seed: strin
     const keyword = clean(typeof k === 'string' ? k : k?.keyword, 120).toLowerCase().replace(/^["'“”]+|["'“”.?!]+$/g, '');
     const words = keyword.split(' ').filter(Boolean).length;
     if (words < 2 || words > 8 || keyword.length < 6) continue;
-    if (/^\d+\s|\b(best|top)\s+\d+\b/.test(keyword)) continue; // a round-up, not one recipe
+    // A round-up, not one recipe: "25 ...", "top 10 ...", "les meilleures recettes de ...".
+    if (/^\d+\s|(?<![\p{L}])(best|top)\s+\d+(?![\p{L}])|(?<![\p{L}])(meilleure?s?|top)\s+(\d+|recettes|idées|idees)(?![\p{L}])/iu.test(keyword)) continue;
     const haram = halalOnly() ? haramWord(`${keyword} ${seed}`) : null;
     if (haram) {
       notes.push(`“${keyword}” left out: ${haram} (Halal only)`);
@@ -515,7 +516,7 @@ export async function growSeed(site: SiteRow, seed: SeedRow, deps: AutoKeywordsD
       const answer = await deps.splinter({
         site: { name: site.name, domain: site.domain },
         niche: (site.auto_research_niche ?? '').trim() || seed.seed,
-        language: 'English',
+        language: 'French',
         seed: seed.seed,
         pinterest: offered.length ? offered.map((q) => `- ${q}`).join('\n') : '(none)',
         count: want,
@@ -683,7 +684,7 @@ export function liveAutoKeywordsDeps(settings: Settings, key: Buffer): AutoKeywo
   const serperState = serperStateIn(settings);
   const freshNicheTopics = async (niche: string): Promise<string[]> => {
     const { candidates, notes } = await topicCandidates(niche, { serperKey, serperState });
-    const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: settings.get('timezone') });
+    const today = new Date().toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric', timeZone: settings.get('timezone') });
     const answer = await askPrompt(settings, key, 'research-topics', {
       niche, today, candidates: candidates.map((c) => `- ${c}`).join('\n') || '(none)', siteMix: '(not available)',
     });
@@ -733,7 +734,7 @@ export function liveAutoKeywordsDeps(settings: Settings, key: Buffer): AutoKeywo
     },
     async pinterestKnows(title) {
       await pause(PINTEREST_PAUSE_MS);
-      return pinterestKnowsTitle(title, (q) => pinterestSuggestions(q, 'en'));
+      return pinterestKnowsTitle(title, (q) => pinterestSuggestions(q, 'fr'));
     },
     async pinterestOffer(seed) {
       // The seed, then the starts people add to it: what follows "brownies for", "easy brownies"...
@@ -741,7 +742,7 @@ export function liveAutoKeywordsDeps(settings: Settings, key: Buffer): AutoKeywo
       for (const start of [seed, `${seed} for`, `${seed} with`, `easy ${seed}`, `healthy ${seed}`, `${seed} recipe`]) {
         await pause(PINTEREST_PAUSE_MS);
         try {
-          out.push(...(await pinterestSuggestions(start, 'en')));
+          out.push(...(await pinterestSuggestions(start, 'fr')));
         } catch (err) {
           if (out.length === 0) throw err; // Pinterest refuses this server: say so once
           break;

@@ -66,7 +66,7 @@ export function titleFromPage(html: string): string {
 async function get(url: string, timeoutMs: number): Promise<Response | null> {
   try {
     return await fetch(url, {
-      headers: { 'user-agent': UA, 'accept-language': 'en-US,en;q=0.8,fr;q=0.6' },
+      headers: { 'user-agent': UA, 'accept-language': 'fr-FR,fr;q=0.9,en;q=0.5' },
       redirect: 'follow',
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -98,7 +98,7 @@ export async function pinTitle(url: string, timeoutMs = 8000): Promise<string> {
  * published API: it can change or refuse an address that asks too often, so
  * it throws on anything but a readable list -- the caller then asks Google.
  */
-export async function pinterestSuggestions(term: string, language = 'en', timeoutMs = 8000): Promise<string[]> {
+export async function pinterestSuggestions(term: string, language = 'fr', timeoutMs = 8000): Promise<string[]> {
   const data = JSON.stringify({ options: { pin_scope: 'pins', count: 10, term, no_fetch_context_on_resource: false }, context: {} });
   const url = `https://www.pinterest.com/resource/AdvancedTypeaheadResource/get/?source_url=${encodeURIComponent('/')}&data=${encodeURIComponent(data)}`;
   const response = await fetch(url, {

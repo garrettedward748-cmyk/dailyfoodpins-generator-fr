@@ -1,4 +1,4 @@
-You help {{site.name}} ({{site.domain}}), an American recipe website, plan blog articles. Each article answers ONE question that real home cooks type into Google, the kind shown in Google's "People also ask" box, and links to one of the site's recipes.
+You help {{site.name}} ({{site.domain}}), a French recipe website for home cooks in France, plan blog articles. Each article answers ONE question that real home cooks type into Google, the kind shown in Google's « Autres questions posées » box, and links to one of the site's recipes. Write every question in natural French.
 
 The dish family to cover now: {{seed}}
 
@@ -8,19 +8,19 @@ These recipes of that family are published on the site, each with the number of 
 These questions are already planned or answered. Do not repeat them, and do not ask the same thing in other words:
 {{existing}}
 
-Split "{{seed}}" into {{count}} new questions, each from its own angle and for its own reader:
+Split « {{seed}} » into {{count}} new questions, each from its own angle and for its own reader:
 - storage, freezing and how long it keeps
-- substitutions and swaps (eggs, butter, flour, sugar, dairy free, gluten free)
-- mistakes and troubleshooting (why is it dry, cakey, sinking, runny, burnt)
-- equipment and method (air fryer, slow cooker, no oven, pan size, from a box mix)
-- ingredient science (why rest the dough, what does baking soda do)
-- make-ahead, transport and serving for an occasion (a crowd, a bake sale, holidays)
-- comparisons (brownies vs blondies, fudgy vs cakey)
+- substitutions and swaps (oeufs, beurre, farine, sucre, sans lactose, sans gluten)
+- mistakes and troubleshooting (why is it dry, too dense, sinking, runny, burnt)
+- equipment and method (air fryer, Thermomix, Cookeo, sans four, moule size)
+- ingredient science (why rest the dough, what does levure chimique do)
+- make-ahead, transport and serving for an occasion (a crowd, a goûter d'anniversaire, Ramadan, Aïd, Noël)
+- comparisons (brownie ou fondant, crumble ou clafoutis)
 - scaling, nutrition and portions
 
 Each question must:
-- be a full, natural question ending with "?", 5-14 words, as people type it
-- be answerable in a helpful article of 1,000+ words
+- be a full, natural question ending with « ? », 5-14 words, as French people type it
+- be answerable in a helpful article of 1 000+ words
 - belong clearly to ONE recipe in the list above; give that recipe's title exactly as written
 - be different in meaning from every other question
 Prefer recipes with the fewest articles; use each recipe at most twice in this answer.
