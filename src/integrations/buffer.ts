@@ -389,6 +389,8 @@ export class BufferClient {
     firstComment?: string;
     /** The reel's name. Without one Facebook lists it as "Untitled Video". */
     title?: string;
+    /** An ordinary video post on the Page's feed, not its Reels tab. */
+    asPost?: boolean;
   }): Promise<string> {
     const q = (value: string): string => JSON.stringify(value ?? '');
     const name = cleanVideoTitle(input.title ?? '');
@@ -415,7 +417,7 @@ export class BufferClient {
       ]
       metadata: {
         facebook: {
-          type: reel${firstComment}
+          type: ${input.asPost ? 'post' : 'reel'}${firstComment}
         }
       }
     }

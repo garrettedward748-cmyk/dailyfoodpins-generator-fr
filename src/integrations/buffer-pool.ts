@@ -796,6 +796,8 @@ export class BufferPool {
     videoUrl: string;
     firstComment?: string;
     title?: string;
+    /** An ordinary video post on the feed rather than a reel. */
+    asPost?: boolean;
   }): Promise<{ postId: string; account: string; channelId: string; page: string }> {
     if (this.accounts.length === 0) {
       throw new BufferError(

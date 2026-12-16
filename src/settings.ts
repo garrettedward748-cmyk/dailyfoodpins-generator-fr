@@ -944,6 +944,15 @@ export const SETTING_SPECS: SettingSpec[] = [
       'random. A failure here never affects the private message.',
   },
   {
+    key: 'reel_facebook_as',
+    label: 'Facebook: where the video goes',
+    group: 'reels',
+    secret: false,
+    hidden: true,
+    default: 'post',
+    help: 'post: an ordinary video post on the Page\'s feed. reel: the Page\'s Reels tab.',
+  },
+  {
     key: 'reel_publisher',
     label: 'Publish reels, Facebook posts and the collage through',
     group: 'reels',

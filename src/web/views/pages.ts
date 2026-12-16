@@ -3239,6 +3239,7 @@ export interface ReelSettingsData {
   cta: string;
   formats: ReelFormat[];
   publisher: 'facebook' | 'buffer';
+  facebookAs?: 'reel' | 'post';
   /** Music links for clip + steps reels, one box per entry, each box's links one per line. */
   music: readonly string[];
 }
@@ -3424,6 +3425,20 @@ export function reelSettingsPage(data: ReelSettingsData): Html {
           <div class="help">
             Buffer only queues the reel, so nothing here can confirm Facebook accepted it,
             and Buffer caps a reel at 90 seconds.
+          </div>
+        </div>
+        <div class="field">
+          <label for="reel_facebook_as">On Facebook, publish the video as</label>
+          <select id="reel_facebook_as" name="reel_facebook_as">
+            <option value="post" ${data.facebookAs !== 'reel' ? raw('selected') : raw('')}>
+              A post &mdash; an ordinary video post on the Page's feed
+            </option>
+            <option value="reel" ${data.facebookAs === 'reel' ? raw('selected') : raw('')}>
+              A reel &mdash; in the Page's Reels tab
+            </option>
+          </select>
+          <div class="help">
+            Instagram, YouTube and TikTok are not affected: they stay reels and shorts.
           </div>
         </div>
       </div>

@@ -247,6 +247,40 @@ export class FacebookClient {
   }
 
   /**
+   * The same video as an ordinary video post on the Page's feed, not in its
+   * Reels tab. Facebook may still show a short vertical video among reels
+   * too. One multipart upload to /{page-id}/videos, then the same wait as a
+   * reel for Facebook to finish processing it.
+   */
+  async publishVideoPost(input: {
+    pageId: string;
+    video: Buffer;
+    description: string;
+    title?: string;
+  }): Promise<PublishedReel> {
+    const token = await this.pageToken(input.pageId);
+    const form = new FormData();
+    form.set('access_token', token);
+    form.set('description', input.description);
+    form.set('published', 'true');
+    const name = (input.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (name) form.set('title', name);
+    form.set('source', new Blob([new Uint8Array(input.video)], { type: 'video/mp4' }), 'video.mp4');
+
+    const response = await fetch(`https://graph-video.facebook.com/${GRAPH_VERSION}/${input.pageId}/videos`, {
+      method: 'POST',
+      body: form,
+      signal: AbortSignal.timeout(600_000),
+    });
+    const body = await this.read<{ id?: string }>(response, 'Uploading the video post');
+    if (!body.id) throw new FacebookError('Facebook did not return a video id for the video post');
+    log.info(`video post ${body.id} submitted, waiting for Facebook to finish processing`);
+
+    await this.waitUntilReady(body.id, token);
+    return { videoId: body.id, permalink: `https://www.facebook.com/${input.pageId}/videos/${body.id}` };
+  }
+
+  /**
    * Publish an image post to a Page's feed, as the Page.
    *
    * One call, not the multi-step upload a Reel needs: Graph accepts a remote

@@ -6203,6 +6203,7 @@ export function buildServer(
         cta: settings.get('reel_cta_text'),
         formats: FORMATS,
         publisher: settings.get('reel_publisher') === 'buffer' ? 'buffer' : 'facebook',
+        facebookAs: settings.get('reel_facebook_as') === 'reel' ? 'reel' : 'post',
         music: Array.from({ length: MUSIC_SLOTS }, (_, i) => settings.get(musicSlotKey(i + 1))),
       }),
       readFlash(request.query),
@@ -6249,6 +6250,7 @@ export function buildServer(
     settings.set('reel_fresh_images', asString(body.reel_fresh_images) === '1' ? 'true' : 'false');
     settings.set('reel_cta_text', asString(body.reel_cta_text).trim() || 'La recette complète : {domain}');
     settings.set('reel_publisher', asString(body.reel_publisher) === 'buffer' ? 'buffer' : 'facebook');
+    settings.set('reel_facebook_as', asString(body.reel_facebook_as) === 'reel' ? 'reel' : 'post');
     return redirect(reply, '/settings/reels', { kind: 'ok', message: 'Saved. Applies to the next reel.' });
   });
 

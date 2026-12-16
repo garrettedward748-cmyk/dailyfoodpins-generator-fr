@@ -109,7 +109,7 @@ export interface ReelDeps {
    * A client for the token this page was found under. Pages from different
    * apps sit side by side, and each publishes with its own token.
    */
-  facebookFor(pageRowId: number): Pick<FacebookClient, 'publishReel' | 'commentOnReel'>;
+  facebookFor(pageRowId: number): Pick<FacebookClient, 'publishReel' | 'commentOnReel'> & Partial<Pick<FacebookClient, 'publishVideoPost'>>;
   /**
    * The real page id and token to publish straight to Facebook with, for a
    * page row that may be a Buffer account card (no token, a synthetic id) --
@@ -144,6 +144,11 @@ export interface ReelDeps {
   uploadVideo(siteId: number, data: Buffer, name?: string): Promise<string>;
   /** Which route a finished reel takes to Facebook. Setup -> Reels picks it. */
   reelPublisher: 'facebook' | 'buffer';
+  /**
+   * Where the video lands on the Facebook Page: its Reels tab ('reel'), or
+   * the feed as an ordinary video post ('post'). Absent means a reel.
+   */
+  facebookVideoAs?: 'reel' | 'post';
   scheduleReel(input: {
     siteId: number;
     /** One given account of the network; absent means the run's own. */
@@ -406,6 +411,7 @@ export function defaultDeps(settings: Settings, key: Buffer): ReelDeps {
     targets: ({ siteId, runId, platform }) =>
       postsToAll(siteId, platform) ? runTargets(runId, siteId, platform, 'reels').map((p) => p?.id ?? 0) : [0],
     reelPublisher: settings.get('reel_publisher') === 'buffer' ? 'buffer' : 'facebook',
+    facebookVideoAs: settings.get('reel_facebook_as') === 'reel' ? 'reel' : 'post',
     captionConfig: (siteId) => {
       const own = withSiteOverrides(settings, siteId);
       return {
@@ -438,7 +444,11 @@ export function defaultDeps(settings: Settings, key: Buffer): ReelDeps {
       const { pool, off } = profilePool(site, input.runId, 'facebook', key, input.profileId);
       if (off) return null;
       const withTitle = withSiteOverrides(settings, input.siteId).getBool('caption_fb_reel_title');
-      const scheduled = await pool.createReel({ ...input, title: withTitle ? input.title : undefined });
+      const scheduled = await pool.createReel({
+        ...input,
+        title: withTitle ? input.title : undefined,
+        asPost: settings.get('reel_facebook_as') !== 'reel',
+      });
       input.onPage?.(scheduled.page);
 
       return scheduled.postId;
@@ -1315,7 +1325,9 @@ async function publishReelOnce(reel: ReelView, deps: ReelDeps): Promise<void> {
     keyword,
   });
 
-  const published = await facebook.publishReel({
+  // Reels tab, or an ordinary video post on the feed (Setup -> Reels).
+  const asPost = deps.facebookVideoAs === 'post' && Boolean(facebook.publishVideoPost);
+  const published = await (asPost ? facebook.publishVideoPost! : facebook.publishReel).call(facebook, {
     pageId: realPageId,
     video,
     description: post.text,
