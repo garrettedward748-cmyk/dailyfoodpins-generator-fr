@@ -157,7 +157,8 @@ async function readAccounts() {
           return {
             email: (r.getAttribute('data-identifier') || '').trim().toLowerCase(),
             user,
-            out: user === '-1' || /signed out|d[ée]connect/i.test(box.innerText || ''),
+            // Said in words only: the number is -1 on signed-in accounts too (khalil, 2026-12-18).
+            out: /signed out|d[ée]connect/i.test(box.innerText || ''),
           };
         }).filter((r) => r.email.includes('@'));
       },
