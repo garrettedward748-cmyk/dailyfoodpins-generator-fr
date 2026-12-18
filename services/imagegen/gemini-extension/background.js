@@ -52,14 +52,22 @@ async function geminiTab() {
   return tab;
 }
 
-function loaded(tabId, timeoutMs = 60_000) {
+// The page is ready when its content script connects: Gemini can go on loading for minutes behind a
+// chat that is already there to use (khalil, 2026-12-18). `complete` is for pages without the script,
+// such as Google's sign-in.
+function loaded(tabId, timeoutMs = 90_000) {
   return new Promise((resolve, reject) => {
+    const connected = setInterval(() => { if (ports.get(tabId)) finish(); }, 250);
     const timer = setTimeout(() => {
+      clearInterval(connected);
       chrome.tabs.onUpdated.removeListener(onUpdate);
       reject(new Error('NO_PROMPT_BOX: the Gemini page did not finish loading'));
     }, timeoutMs);
     function onUpdate(id, info) {
-      if (id !== tabId || info.status !== 'complete') return;
+      if (id === tabId && info.status === 'complete') finish();
+    }
+    function finish() {
+      clearInterval(connected);
       clearTimeout(timer);
       chrome.tabs.onUpdated.removeListener(onUpdate);
       resolve();

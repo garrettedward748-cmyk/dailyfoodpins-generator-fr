@@ -81,7 +81,7 @@ describe('Gemini client', () => {
 describe('a prompt as Gemini sees it', () => {
   it('puts the instructions first and asks for JSON when JSON is wanted', () => {
     const prompt = joinMessages([{ role: 'system', content: 'You write recipes.' }, { role: 'user', content: 'Lemon cake' }], 'json');
-    expect(prompt).toBe('Instructions:\nYou write recipes.\n\nRequest:\nLemon cake\n\nAnswer with valid JSON only, in one ```json code block, with no other text.');
+    expect(prompt).toBe('Instructions:\nYou write recipes.\n\nRequest:\nLemon cake\n\nThis is a writing task: answer in text and do not create any image. Answer with valid JSON only, in one ```json code block, with no other text.');
     expect(joinMessages([{ role: 'user', content: 'Just this' }], null)).toBe('Just this');
   });
 

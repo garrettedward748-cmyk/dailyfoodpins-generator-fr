@@ -65,7 +65,11 @@ export function joinMessages(messages: ChatMessage[], format: 'json' | null | un
     ...(rest.length ? [system.length ? `Request:\n${rest.join('\n\n')}` : rest.join('\n\n')] : []),
   ];
   if (format === 'json') {
-    parts.push('Answer with valid JSON only, in one ```json code block, with no other text.');
+    // Prompts about pictures made Gemini draw them, or say its picture limit was reached.
+    parts.push(
+      'This is a writing task: answer in text and do not create any image. ' +
+      'Answer with valid JSON only, in one ```json code block, with no other text.',
+    );
   }
   return parts.join('\n\n');
 }

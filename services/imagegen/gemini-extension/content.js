@@ -366,7 +366,51 @@
     return out;
   }
 
-  async function extract(resp, withImages) {
+  // Gemini shows a finished JSON answer as a folding tree, with "Tree" and "Code" buttons over it
+  // (2026-12-18). The tree has no quotes around its keys and folds its inner lists away, so what is
+  // read off it is not the answer. The text is there in the Code view only.
+  const isJson = (text) => {
+    const t = String(text || '').trim();
+    if (!/^[[{]/.test(t)) return false;
+    try { JSON.parse(t); return true; } catch { return false; }
+  };
+  const jsonBlocks = (resp) => (resp ? $$('code-block, pre', resp) : [])
+    .filter((b) => !b.parentElement?.closest('code-block, pre'))
+    .map((b) => codeBlockInfo(b).code).filter(isJson);
+  // The Code side of each switch: the innermost element reading exactly "Code" near one reading "Tree".
+  const codeSwitches = (resp) => {
+    const named = (name) => $$('*', resp).filter((el) => !el.closest('pre, code')
+      && ((el.textContent || '').trim() === name || labelOf(el) === name)
+      && ![...el.children].some((c) => (c.textContent || '').trim() === name));
+    const codes = named('Code');
+    return named('Tree').map((tree) => {
+      for (let n = tree.parentElement, i = 0; n && n !== resp.parentElement && i < 6; n = n.parentElement, i++) {
+        const code = codes.find((c) => n.contains(c));
+        if (code) return code;
+      }
+      return null;
+    }).filter(Boolean);
+  };
+  async function showCode(resp) {
+    for (const code of codeSwitches(resp)) {
+      const before = resp.textContent;
+      (code.closest('button, [role="tab"], [role="radio"], [role="button"], label') || code).click();
+      await waitFor(() => resp.textContent !== before, 3000, () => null, 100);
+      await sleep(300);
+    }
+  }
+
+  // `written` is the JSON seen while the reply was being written, before the tree replaced it.
+  async function extract(resp, withImages, written = '') {
+    await showCode(resp);
+    const result = await read(resp, withImages);
+    if (written && !result.code_blocks.some((b) => isJson(b.code)) && !isJson(result.text)) {
+      result.code_blocks.unshift({ language: 'json', code: written });
+    }
+    return result;
+  }
+
+  async function read(resp, withImages) {
     const body = replyBody(resp);
     const markdown = toMarkdown(body).replace(/\n{3,}/g, '\n\n').trim();
     return {
@@ -416,6 +460,7 @@
       const after = asked && reply && (asked.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING);
       // Only an answer never handed over: one already handed over and asked
       // again was not good enough (not JSON, say), and is asked anew.
+      if (same && after && !stopButton()) await showCode(reply); // known by the same words as when handed over
       if (same && after && !stopButton() && flat(replyWords(reply)) && !handedOver(reply)) {
         const result = await extract(reply, images);
         noteHandedOver(reply);
@@ -514,10 +559,12 @@
     let stableSince = 0;
     let quietSince = 0;
     let lastText = '';
+    let written = '';
     const end = deadline;
     for (;;) {
       const last = responses().at(-1);
       const text = last ? (last.innerText || '') : '';
+      if (text !== lastText) written = jsonBlocks(last)[0] || written;
       if (last && $('message-actions', last) && !stopButton()) {
         stableSince ||= Date.now();
         if (Date.now() - stableSince > 1500) break;
@@ -538,7 +585,7 @@
       await sleep(400);
     }
     const last = responses().at(-1);
-    const result = await extract(last, images);
+    const result = await extract(last, images, written);
     // Nothing read from a reply Gemini did write: said with what the page holds, so a layout the
     // extension cannot read yet shows in the error rather than as a blank answer.
     if (!result.markdown && !result.images.length) {
@@ -551,7 +598,7 @@
 
   // Replies already handed to the agent, by a short fingerprint, for this tab.
   function fingerprint(el) {
-    const t = String(el?.innerText || '').replace(/\s+/g, ' ').trim();
+    const t = String(jsonBlocks(el)[0] || el?.innerText || '').replace(/\s+/g, ' ').trim();
     let h = 0;
     for (let i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0;
     return `${t.length}:${h}`;
@@ -582,7 +629,7 @@
   // the service worker to reopen the chat.
   let current = null;
 
-  window.__geminiChat = { chat, setPrompt, toMarkdown, plainText };
+  window.__geminiChat = { chat, setPrompt, toMarkdown, plainText, extract };
 
   if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
     const port = chrome.runtime.connect({ name: 'gemini-chat' });
