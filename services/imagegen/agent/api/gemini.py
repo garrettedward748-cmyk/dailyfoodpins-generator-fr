@@ -15,6 +15,7 @@ Two routers, for two callers:
 """
 import asyncio
 import logging
+import time
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
@@ -121,6 +122,8 @@ class Result(BaseModel):
     ok: bool
     result: Optional[dict] = None
     error: Optional[str] = Field(default=None, max_length=2000)
+    # What each account tried for this prompt turned out to be (Gemini's own browser).
+    accounts: list[dict] = Field(default_factory=list, max_length=50)
 
 
 @extension.get("/poll")
@@ -144,6 +147,13 @@ async def poll(browser: str = "flow"):
             step = gemini_browser.next_command()
             if step:
                 return {"command": step}
+            if gemini_browser.login_running():
+                # A prompt would take the page away in the middle of Google's sign-in.
+                queue.last_poll = time.monotonic()
+                if asyncio.get_running_loop().time() >= end:
+                    return Response(status_code=204)
+                await asyncio.sleep(0.5)
+                continue
         left = end - asyncio.get_running_loop().time()
         job = await queue.next_job(min(3.0, max(0.0, left)) if own else max(0.0, left))
         if job:
@@ -153,9 +163,8 @@ async def poll(browser: str = "flow"):
                 # An account removed in Setup -> Gemini stays signed in to the
                 # browser but is passed over. Any other signed-in account writes,
                 # one signed in by hand on the Browser page too.
-                excluded = gemini_browser.removed()
-                if excluded:
-                    payload = {**payload, "excluded": excluded}
+                payload = {**payload, "excluded": gemini_browser.removed(),
+                           "accounts": gemini_browser.write_order(), "limited": gemini_browser.limited()}
             return {"job": {"id": job.id, "payload": payload}}
         if asyncio.get_running_loop().time() >= end:
             return Response(status_code=204)
@@ -232,6 +241,26 @@ async def accounts_remove(body: GeminiAccount) -> dict:
     return gemini_browser.state()
 
 
+class GeminiCheck(BaseModel):
+    # Empty checks every account.
+    email: str = Field(default="", max_length=320)
+
+
+@platform.post("/accounts/check")
+async def accounts_check(body: GeminiCheck) -> dict:
+    if not gemini_browser.enabled():
+        raise HTTPException(409, "Switch Gemini's own browser on first.")
+    if not gemini_browser.start_check([body.email] if body.email else None):
+        raise HTTPException(409, "A check or a sign-in is already running. Try again when it is done.")
+    return gemini_browser.state()
+
+
+@platform.post("/accounts/use")
+async def accounts_use(body: GeminiAccount) -> dict:
+    gemini_browser.use_now(body.email)
+    return gemini_browser.state()
+
+
 @platform.post("/accounts/restore")
 async def accounts_restore(body: GeminiAccount) -> dict:
     gemini_browser.restore_account(body.email)
@@ -245,4 +274,5 @@ async def beat(body: Beat) -> dict:
 
 @extension.post("/result")
 async def result(body: Result) -> dict:
+    gemini_browser.report(body.accounts)
     return {"ok": get_queue().finish(body.id, body.ok, body.result, body.error)}

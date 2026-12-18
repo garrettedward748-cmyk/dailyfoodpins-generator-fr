@@ -593,7 +593,8 @@
         + ` class="${String(last?.className || '').slice(0, 80)}">, ${wordsOf(last).length} chars; replies on the page: ${responses().length}; ${chatShape()}]`);
     }
     noteHandedOver(last);
-    return { ...result, account: email, temporary: temp, continued };
+    // Gemini can go on answering, with a lesser model, under its "Limit reached" banner.
+    return { ...result, account: email, temporary: temp, continued, limit: limitShown() };
   }
 
   // Replies already handed to the agent, by a short fingerprint, for this tab.
@@ -634,6 +635,16 @@
   if (typeof chrome !== 'undefined' && chrome.runtime?.id) {
     const port = chrome.runtime.connect({ name: 'gemini-chat' });
     port.onMessage.addListener(async (msg) => {
+      if (msg.cmd === 'look') { // who is signed in here, and is its limit reached: nothing is asked
+        try {
+          const email = await checkSession('');
+          await waitFor(limitShown, 5000, () => null);
+          port.postMessage({ id: msg.id, ok: true, result: { email, limit: limitShown() } });
+        } catch (e) {
+          port.postMessage({ id: msg.id, ok: false, error: e.message || String(e) });
+        }
+        return;
+      }
       if (msg.cmd !== 'run') return;
       current = { port, id: msg.job.id };
       try {

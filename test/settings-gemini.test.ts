@@ -7,6 +7,7 @@ import { setModelOverride } from '../src/db/repos.js';
 import { GEMINI_LAST_ERROR, GEMINI_LAST_OK, GEMINI_MODEL } from '../src/llm/gemini.js';
 import { invalidatePromptCache, modelFor, PROMPT_MODELS } from '../src/pipeline/prompts.js';
 import {
+  accountsNotice,
   GEMINI_STAGES,
   geminiAccount,
   geminiStages,
@@ -30,7 +31,7 @@ describe('Setup -> Gemini', () => {
   let calls: { path: string; body?: Record<string, unknown> }[];
   let job: Record<string, unknown>;
   let serviceUp: boolean;
-  let browser: { enabled: boolean; running: boolean; accounts: { email: string; state: string }[]; login: { state: string; message: string }; login_running: boolean };
+  let browser: { enabled: boolean; running: boolean; accounts: ({ email: string } & Record<string, unknown>)[]; login: { state: string; message: string }; login_running: boolean };
 
   const fetchImpl = (async (url: string | URL | Request, init?: RequestInit) => {
     const path = String(url).replace(BASE, '');
@@ -191,6 +192,42 @@ describe('Setup -> Gemini', () => {
     const page = await a.inject({ url: '/settings/gemini' });
     expect(page.body).toContain('w@gmail.com');
     expect(page.body).toContain('Sign in to Google from here');
+  });
+
+  it('shows what each account is, and checks or switches to one', async () => {
+    const a = await app();
+    browser.enabled = true;
+    browser.accounts = [
+      { email: 'one@gmail.com', status: 'limit', in_use: false, limit_until: '2026-12-18T11:43:00Z', checked_at: '2026-12-18T10:00:00Z', answers_today: 9 },
+      { email: 'two@gmail.com', status: 'ready', in_use: true, checked_at: '2026-12-18T10:00:00Z', answers_today: 4 },
+      { email: 'three@gmail.com', status: 'signed_out', checked_at: '2026-12-18T10:00:00Z' },
+      { email: 'old@gmail.com', state: 'used again' },
+    ];
+    const body = (await a.inject({ url: '/settings/gemini' })).body;
+    expect(body).toContain('limit reached');
+    expect(body).toMatch(/back Fri,? \d\d:43/);
+    expect(body).toContain('signed out');
+    expect(body).toContain('not checked yet');
+    expect(body.match(/>in use</g)).toHaveLength(1);
+    expect(body).toContain('data-gm-signin="three@gmail.com"');
+    expect(body.match(/>Use now</g)).toHaveLength(2); // not the one in use, not the signed-out one
+
+    await a.inject({ method: 'POST', url: '/settings/gemini/accounts/use', payload: 'email=one%40gmail.com', headers: FORM });
+    await a.inject({ method: 'POST', url: '/settings/gemini/accounts/check', payload: '', headers: FORM });
+    expect(calls.find((c) => c.path === '/v1/gemini/accounts/use')!.body).toEqual({ email: 'one@gmail.com' });
+    expect(calls.find((c) => c.path === '/v1/gemini/accounts/check')!.body).toEqual({ email: '' });
+  });
+
+  it('tells Home when an account is signed out or none can write', () => {
+    const at = (...statuses: string[]) => accountsNotice({
+      ...browser, enabled: true, accounts: statuses.map((status, i) => ({ email: `${i}@gmail.com`, status })),
+    } as never);
+    expect(at('ready', 'limit')).toBeNull();
+    expect(at('ready', 'unknown')).toBeNull();
+    expect(at('ready', 'signed_out')).toContain('1@gmail.com is signed out');
+    expect(at('limit', 'limit')).toContain('every signed-in account has reached its limit');
+    expect(at('signed_out')).toContain('no signed-in account');
+    expect(accountsNotice(null)).toBeNull();
   });
 
   it('refuses an empty message and says when the image service is down', async () => {

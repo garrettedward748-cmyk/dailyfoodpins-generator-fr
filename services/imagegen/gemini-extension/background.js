@@ -112,8 +112,7 @@ async function openFresh(account, conversationId) {
 // Each signed-in Google account has its own free Gemini allowance. When the one
 // in use shows "Limit reached · Resets at 10:44", the prompt goes to the next
 // account signed in to this browser (?authuser=1, 2, ...), and the spent one is
-// left alone until its reset. Accounts are added on the Browser page: in the
-// Gemini window, the account picture, then "Add another account".
+// left alone until its reset. Which comes first is chosen in Setup -> Gemini.
 const MAX_ACCOUNTS = 6;
 
 /** When a limit lifts, from "Resets at 10:44" (this browser's clock); three hours when unsaid. */
@@ -130,38 +129,192 @@ function resetsAt(message) {
   return at.getTime() + 60_000;
 }
 
-async function rotation() {
-  const { geminiLimits = {}, geminiAccounts = MAX_ACCOUNTS } = await chrome.storage.local.get(['geminiLimits', 'geminiAccounts']);
-  for (const [k, until] of Object.entries(geminiLimits)) if (until <= Date.now()) delete geminiLimits[k];
-  return { limits: geminiLimits, count: geminiAccounts };
+// Which Google accounts this browser holds, and the ?authuser= number of each. Read off Google's own
+// account list: the numbers move when an account is signed out, the addresses do not.
+const CHOOSER_URL = 'https://accounts.google.com/AccountChooser?hl=en&continue=' + encodeURIComponent(`${APP}?hl=en`);
+
+async function savedAccounts() {
+  const { geminiAccountList = [] } = await chrome.storage.local.get('geminiAccountList');
+  return Array.isArray(geminiAccountList) ? geminiAccountList : [];
 }
 
-async function run(job) {
+async function readAccounts() {
+  const tab = await geminiTab();
+  ports.delete(tab.id);
+  const done = loaded(tab.id, 30_000).catch(() => {});
+  await chrome.tabs.update(tab.id, { url: CHOOSER_URL });
+  await done;
+  let rows = [];
+  for (let i = 0; i < 20 && !rows.length; i++) {
+    const [found] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => {
+        if (location.hostname !== 'accounts.google.com') return [];
+        return [...document.querySelectorAll('[data-identifier]')].map((r) => {
+          const box = r.closest('li') || r;
+          const numbered = r.closest('[data-authuser]') || r.querySelector('[data-authuser]') || box.querySelector('[data-authuser]');
+          const user = numbered ? numbered.getAttribute('data-authuser') : '';
+          return {
+            email: (r.getAttribute('data-identifier') || '').trim().toLowerCase(),
+            user,
+            out: user === '-1' || /signed out|d[ée]connect/i.test(box.innerText || ''),
+          };
+        }).filter((r) => r.email.includes('@'));
+      },
+    }).catch(() => []);
+    rows = found?.result || [];
+    if (!rows.length) await sleep(500);
+  }
+  let next = 0;
+  let list = [];
+  for (const r of rows) {
+    if (list.some((a) => a.email === r.email)) continue;
+    const user = r.out ? null : /^\d+$/.test(r.user) ? Number(r.user) : next;
+    if (user !== null) next = user + 1;
+    list.push({ email: r.email, user, signed_in: !r.out });
+  }
+  if (!list.length) list = await accountsByPage();
+  await chrome.storage.local.set({ geminiAccountList: list });
+  return list;
+}
+
+// Google showed no list (a single account can skip it): each number is opened in Gemini instead,
+// until one asks for a sign-in or an address comes round again.
+async function accountsByPage() {
+  const list = [];
+  for (let user = 0; user < MAX_ACCOUNTS; user++) {
+    let seen;
+    try {
+      seen = await lookAt(user);
+    } catch {
+      break;
+    }
+    if (!seen.email || list.some((a) => a.email === seen.email)) break;
+    list.push({ email: seen.email, user, signed_in: true });
+  }
+  return list;
+}
+
+async function lookAt(user) {
+  const port = await openFresh(String(user), '');
+  const id = `look-${Date.now()}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => finish(new Error('NO_PROMPT_BOX: the Gemini page did not answer')), 45_000);
+    const onGone = () => finish(new Error('NO_PROMPT_BOX: the Gemini page closed or reloaded'));
+    const onMessage = (msg) => {
+      if (msg.id === id) finish(msg.ok ? null : new Error(msg.error), msg.result);
+    };
+    function finish(err, result) {
+      clearTimeout(timer);
+      port.onMessage.removeListener(onMessage);
+      port.onDisconnect.removeListener(onGone);
+      if (err) reject(err);
+      else resolve(result);
+    }
+    port.onMessage.addListener(onMessage);
+    port.onDisconnect.addListener(onGone);
+    port.postMessage({ cmd: 'look', id });
+  });
+}
+
+/** Setup -> Gemini's Check: the account is opened, nothing is asked. */
+async function checkAccount(email) {
+  const slot = (await savedAccounts()).find((a) => a.email === email && a.signed_in);
+  if (!slot) return { email, state: 'signed_out' };
+  try {
+    const seen = await lookAt(slot.user);
+    if (seen.email && seen.email !== email) return { email, error: `Google opened ${seen.email} instead` };
+    return seen.limit ? { email, state: 'limit', until: resetsAt(seen.limit), hard: false } : { email, state: 'ready' };
+  } catch (e) {
+    const msg = e.message || String(e);
+    return msg.startsWith('NOT_SIGNED_IN') ? { email, state: 'signed_out' } : { email, error: msg };
+  }
+}
+
+// The accounts in the order the platform gives them (the one chosen in Setup first), each by its
+// address. `trail` collects what each turned out to be, for the table in Setup -> Gemini.
+async function run(job, trail) {
   // A prompt for a named account goes to it alone.
   if (job.payload.account) return runAs(job, job.payload.account);
-  const { limits, count } = await rotation();
+  if (BROWSER !== 'gemini') return runByNumber(job);
+  let list = await savedAccounts();
+  let fresh = false;
+  const reread = async () => {
+    fresh = true;
+    list = await readAccounts();
+    for (const a of list) if (!a.signed_in) trail.push({ email: a.email, state: 'signed_out' });
+  };
+  if (!list.some((a) => a.signed_in)) await reread();
+  if (!list.some((a) => a.signed_in)) return runByNumber(job);
+
+  const excluded = (job.payload.excluded || []).map((e) => e.toLowerCase());
+  const limited = { ...(job.payload.limited || {}) };
+  const wanted = (job.payload.accounts || []).map((e) => e.toLowerCase());
+  const queue = [...new Set([...wanted, ...list.filter((a) => a.signed_in).map((a) => a.email)])];
+  let last = null;
+  for (const email of queue) {
+    if (excluded.includes(email) || (limited[email] || 0) > Date.now()) continue;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let slot = list.find((a) => a.email === email && a.signed_in);
+      if (!slot && !fresh) {
+        await reread();
+        slot = list.find((a) => a.email === email && a.signed_in);
+      }
+      if (!slot) {
+        trail.push({ email, state: 'signed_out' });
+        break;
+      }
+      try {
+        const result = await runAs({ ...job, payload: { ...job.payload, account: email } }, String(slot.user));
+        trail.push(result.limit
+          ? { email, state: 'limit', until: resetsAt(result.limit), hard: false, answered: true }
+          : { email, state: 'ready', answered: true });
+        return { ...result, account: result.account || email };
+      } catch (e) {
+        const msg = e.message || String(e);
+        if (msg.startsWith('LIMIT')) {
+          limited[email] = resetsAt(msg);
+          trail.push({ email, state: 'limit', until: limited[email], hard: true });
+          last = e;
+          break;
+        }
+        if (!/^(NOT_SIGNED_IN|WRONG_ACCOUNT)/.test(msg)) throw e;
+        last = e;
+        if (fresh) {
+          if (msg.startsWith('NOT_SIGNED_IN')) trail.push({ email, state: 'signed_out' });
+          break;
+        }
+        await reread(); // the numbers moved: looked up again, and this account tried once more
+      }
+    }
+  }
+  const next = Object.values(limited).filter((t) => t > Date.now()).sort((a, b) => a - b)[0];
+  if (next) {
+    throw new Error(`LIMIT: every Google account's Gemini limit is reached; the first comes back at ${new Date(next).toTimeString().slice(0, 5)}. Sign another account in on Setup -> Gemini for more.`);
+  }
+  throw last || new Error('NOT_SIGNED_IN: no Google account in Setup -> Gemini is signed in. Sign one in there.');
+}
+
+// Without a list of accounts (Flow's browser, or a Google page that cannot be read): by number.
+async function runByNumber(job) {
+  const { geminiLimits: limits = {} } = await chrome.storage.local.get('geminiLimits');
+  for (const [k, until] of Object.entries(limits)) if (until <= Date.now()) delete limits[k];
   const seen = new Set();
   let last = null;
-  for (let user = 0; user < count; user++) {
+  for (let user = 0; user < MAX_ACCOUNTS; user++) {
     if (limits[user]) continue;
     try {
       return await runAs(job, String(user));
     } catch (e) {
       const msg = e.message || String(e);
       // Past the last signed-in account Google asks for a sign-in, or quietly
-      // opens the first account again: either way the list ends here.
+      // opens the first account again: either way the list ends here. Never
+      // remembered: an account signed in later must be found.
       const email = (/ as (\S+@\S+)$/.exec(msg) || [])[1] || '';
-      if ((user > 0 && msg.startsWith('NOT_SIGNED_IN')) || (email && seen.has(email))) {
-        await chrome.storage.local.set({ geminiAccounts: Math.max(1, user) });
-        break;
-      }
-      if (msg.startsWith('NOT_ALLOWED')) {
-        if (email && seen.has(email)) break; // Google opened an account already seen: the list ends
-        if (email) seen.add(email);
-        continue;
-      }
-      if (!msg.startsWith('LIMIT')) throw e;
+      if ((user > 0 && msg.startsWith('NOT_SIGNED_IN')) || (email && seen.has(email))) break;
       if (email) seen.add(email);
+      if (msg.startsWith('NOT_ALLOWED')) continue;
+      if (!msg.startsWith('LIMIT')) throw e;
       limits[user] = resetsAt(msg);
       await chrome.storage.local.set({ geminiLimits: limits });
       last = e;
@@ -221,6 +374,8 @@ const ADD_ACCOUNT_URL = 'https://accounts.google.com/AddSession?hl=en&continue='
 
 async function signInStep({ action, selector = '', email = '' } = {}) {
   const tab = await geminiTab();
+  if (action === 'accounts') return { accounts: await readAccounts() };
+  if (action === 'look') return checkAccount(email.toLowerCase());
   if (action === 'open') {
     ports.delete(tab.id);
     await chrome.tabs.update(tab.id, { url: ADD_ACCOUNT_URL, active: true });
@@ -228,8 +383,12 @@ async function signInStep({ action, selector = '', email = '' } = {}) {
   }
   const now = await chrome.tabs.get(tab.id);
   const url = now.url || now.pendingUrl || '';
-  if (url.startsWith('https://gemini.google.com/')) return { step: 'done', url };
+  if (url.startsWith('https://gemini.google.com/')) {
+    await chrome.storage.local.remove('geminiAccountList'); // one more account: read anew
+    return { step: 'done', url };
+  }
   if (/^https:\/\/myaccount\.google\.com\//.test(url)) {
+    await chrome.storage.local.remove('geminiAccountList');
     await chrome.tabs.update(tab.id, { url: `${APP}?hl=en` });
     return { step: 'done', url };
   }
@@ -314,10 +473,12 @@ async function pollLoop() {
       }
       if (!job) continue;
       const beat = setInterval(() => post('/beat', { id: job.id }).catch(() => {}), 5_000);
+      const trail = [];
       try {
-        await report(job.id, { ok: true, result: await run(job) });
+        const result = await run(job, trail);
+        await report(job.id, { ok: true, result, accounts: trail });
       } catch (e) {
-        await report(job.id, { ok: false, error: e.message || String(e) });
+        await report(job.id, { ok: false, error: e.message || String(e), accounts: trail });
       } finally {
         clearInterval(beat);
       }

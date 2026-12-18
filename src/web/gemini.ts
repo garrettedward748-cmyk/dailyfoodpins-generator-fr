@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { setModelOverride } from '../db/repos.js';
-import { GeminiError, type GeminiFile, type GeminiReply } from '../integrations/gemini.js';
+import { GeminiError, type GeminiBrowserState, type GeminiFile, type GeminiReply } from '../integrations/gemini.js';
 import { GEMINI_LAST_ERROR, GEMINI_LAST_OK, GEMINI_MODEL, geminiClient, recordGeminiOutcome } from '../llm/gemini.js';
 import { invalidatePromptCache, modelFor, PROMPT_MODELS } from '../pipeline/prompts.js';
 import type { Settings } from '../settings.js';
@@ -161,6 +161,35 @@ export async function geminiState(settings: Settings, fetchImpl?: typeof fetch):
   return { kind: 'idle', label: 'Not tried yet', detail: 'Send a test message below to check it.' };
 }
 
+/** What Home says about Gemini's accounts: nothing while one can write and none needs a sign-in. */
+export function accountsNotice(b: GeminiBrowserState | null): string | null {
+  if (!b?.enabled || !b.accounts.length) return null;
+  const out = b.accounts.filter((a) => a.status === 'signed_out' || a.status === 'failed').map((a) => a.email);
+  const able = b.accounts.length - out.length;
+  const limited = b.accounts.filter((a) => a.status === 'limit').length;
+  if (able === 0) return 'Gemini has no signed-in account, so it cannot write. Sign one in.';
+  const parts = [
+    ...(limited === able ? [`Gemini: every signed-in account has reached its limit (${limited}).`] : []),
+    ...(out.length ? [`Gemini: ${out.join(', ')} ${out.length === 1 ? 'is' : 'are'} signed out.`] : []),
+  ];
+  return parts.length ? parts.join(' ') : null;
+}
+
+const NOTICE_EVERY_MS = 2 * 60_000;
+let notice: { at: number; text: string | null } = { at: 0, text: null };
+
+/** The notice for Home, asked of the image service at most every two minutes and never waited on for long. */
+export async function geminiNotice(settings: Settings, fetchImpl?: typeof fetch): Promise<string | null> {
+  if (!geminiStages().length) return null;
+  if (Date.now() - notice.at < NOTICE_EVERY_MS) return notice.text;
+  const client = geminiClient(settings, fetchImpl);
+  if (!client) return null;
+  notice = { at: Date.now(), text: notice.text };
+  const asked = client.browser().then((b) => { notice = { at: Date.now(), text: accountsNotice(b) }; }).catch(() => undefined);
+  await Promise.race([asked, new Promise((r) => setTimeout(r, 1500).unref())]);
+  return notice.text;
+}
+
 const many = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : value === undefined ? [] : [String(value)]);
 
 /** What the page shows of a reply; pictures only as data (their blob: addresses mean nothing here). */
@@ -188,7 +217,7 @@ export function registerGeminiRoutes(app: FastifyInstance, deps: GeminiRouteDeps
   app.get('/settings/gemini', async (request, reply) => {
     const state = await geminiState(settings, deps.fetchImpl);
     const browser = await client()?.browser().catch(() => null) ?? null;
-    return deps.render(reply, geminiPage(state, GEMINI_STAGES, geminiStages(), browser), deps.readFlash(request.query));
+    return deps.render(reply, geminiPage(state, GEMINI_STAGES, geminiStages(), browser, settings.get('timezone')), deps.readFlash(request.query));
   });
 
   // -- Gemini's own browser ------------------------------------------------
@@ -232,6 +261,18 @@ export function registerGeminiRoutes(app: FastifyInstance, deps: GeminiRouteDeps
     const email = field(request, 'email');
     if (!email) return back(reply, 'error', 'No account given.');
     return viaService(reply, `${email} removed from the list.`, (g) => g.forgetAccount(email));
+  });
+
+  app.post('/settings/gemini/accounts/check', async (request, reply) => {
+    const email = field(request, 'email');
+    return viaService(reply, `Checking ${email || 'every account'}. It waits for the prompt being answered, so it can take a few minutes.`,
+      (g) => g.checkAccounts(email));
+  });
+
+  app.post('/settings/gemini/accounts/use', async (request, reply) => {
+    const email = field(request, 'email');
+    if (!email) return back(reply, 'error', 'No account given.');
+    return viaService(reply, `${email} writes from the next prompt on. At its limit, the next account takes over.`, (g) => g.useAccount(email));
   });
 
   app.post('/settings/gemini/accounts/restore', async (request, reply) => {

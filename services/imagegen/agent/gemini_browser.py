@@ -96,6 +96,102 @@ def _put_account(email: str, **fields) -> None:
     _save(data)
 
 
+def _now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+def account_status(a: dict) -> str:
+    """What an account is now: ready, limit, signed_out, failed, or unknown (never checked)."""
+    if a.get("state") in ("signed_out", "failed"):
+        return a["state"]
+    if float(a.get("limit_until") or 0) > time.time():
+        return "limit"
+    return "ready" if a.get("checked_at") else "unknown"
+
+
+def preferred() -> str:
+    return str(_load().get("preferred") or "")
+
+
+def write_order() -> list[str]:
+    """The accounts in the order prompts try them: the chosen one first, limited ones after the
+    rest (Gemini can go on answering under its limit banner), signed-out ones last."""
+    first = preferred().lower()
+    rank = {"ready": 0, "unknown": 0, "limit": 1}
+    rows = sorted(accounts(), key=lambda a: (rank.get(account_status(a), 2), a["email"].lower() != first))
+    return [a["email"].lower() for a in rows]
+
+
+def limited() -> dict[str, int]:
+    """Accounts whose limit stopped a prompt, and until when (ms): not tried before then."""
+    return {a["email"].lower(): int(float(a["limit_until"]) * 1000)
+            for a in accounts() if a.get("limit_hard") and account_status(a) == "limit"}
+
+
+def use_now(email: str) -> None:
+    """Write with this account from the next prompt on, its limit tried again once."""
+    if not any(a["email"].lower() == email.lower() for a in accounts()):
+        return
+    _put_account(email, limit_until=0, limit_hard=False)
+    data = _load()
+    data["preferred"] = email.lower()
+    _save(data)
+
+
+def report(events: list[dict]) -> None:
+    """What the extension found accounts to be, from a prompt or a check."""
+    gone = {e.lower() for e in removed()}
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    for event in events:
+        email = str(event.get("email") or "").strip().lower()
+        state = event.get("state")
+        if "@" not in email or email in gone or state not in ("ready", "limit", "signed_out"):
+            continue
+        fields: dict = {"state": "signed_out" if state == "signed_out" else "signed_in", "checked_at": _now_iso(),
+                        "limit_until": 0, "limit_hard": False}
+        if state == "limit":
+            fields["limit_until"] = float(event.get("until") or 0) / 1000
+            fields["limit_hard"] = bool(event.get("hard"))
+        if event.get("answered"):
+            row = next((a for a in accounts() if a["email"].lower() == email), {})
+            fields["answers"] = (int(row.get("answers") or 0) if row.get("answers_day") == today else 0) + 1
+            fields["answers_day"] = today
+        _put_account(email, **fields)
+
+
+def seen_in_browser(found: list[dict]) -> None:
+    """Google's own list of this browser's accounts. One missing from it is signed out."""
+    signed = {str(a.get("email") or "").lower(): bool(a.get("signed_in")) for a in found}
+    signed.pop("", None)
+    if not signed:
+        return
+    gone = {e.lower() for e in removed()}
+    for email in [*[a["email"].lower() for a in accounts()], *signed]:
+        if email not in gone:
+            _put_account(email, state="signed_in" if signed.get(email) else "signed_out", checked_at=_now_iso())
+    data = _load()
+    data["list_read_at"] = time.time()
+    _save(data)
+
+
+def accounts_view() -> list[dict]:
+    """The accounts as Setup -> Gemini shows them."""
+    today = time.strftime("%Y-%m-%d", time.gmtime())
+    order = write_order()
+    out = []
+    for a in accounts():
+        status = account_status(a)
+        until = float(a.get("limit_until") or 0)
+        out.append({
+            **a,
+            "status": status,
+            "in_use": bool(order) and order[0] == a["email"].lower() and status in ("ready", "limit"),
+            "limit_until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(until)) if status == "limit" else None,
+            "answers_today": int(a.get("answers") or 0) if a.get("answers_day") == today else 0,
+        })
+    return out
+
+
 def remove_account(email: str) -> None:
     """Forgotten here, and passed over from now on.
 
@@ -106,6 +202,8 @@ def remove_account(email: str) -> None:
     data["accounts"] = [a for a in data.get("accounts", []) if a.get("email", "").lower() != email.lower()]
     removed = [e for e in data.get("removed", []) if e.lower() != email.lower()]
     data["removed"] = [*removed, email.lower()]
+    if str(data.get("preferred") or "").lower() == email.lower():
+        data["preferred"] = ""
     _save(data)
 
 
@@ -131,8 +229,9 @@ def state() -> dict:
     return {
         "enabled": enabled(),
         "running": _running_cached,
-        "accounts": accounts(),
+        "accounts": accounts_view(),
         "removed": removed(),
+        "check": dict(_check),
         "login": dict(_login),
         "login_running": login_running(),
         "idle_stop_s": IDLE_STOP_S,
@@ -201,9 +300,11 @@ async def run_idle_stop(busy) -> None:
         try:
             if not await running():
                 continue
+            if list_is_old():
+                start_check([])
             if not enabled():
                 await stop("Gemini's own browser was switched off")
-            elif busy() or login_running():
+            elif busy() or login_running() or _check["running"]:
                 touch()
             elif time.monotonic() - _last_used > IDLE_STOP_S:
                 await stop(f"no prompt for {IDLE_STOP_S // 60} minutes")
@@ -249,7 +350,65 @@ async def command(action: str, timeout: float = 30, **params) -> dict:
         return await asyncio.wait_for(future, timeout)
     except asyncio.TimeoutError:
         _waiting.pop(command_id, None)
+        for waiting in [c for c in _commands if c["id"] == command_id]:
+            _commands.remove(waiting)
         return {"error": "the Gemini browser did not answer"}
+
+
+# -- checking the accounts -----------------------------------------------------
+# Google's list of the browser's accounts says who is signed in; each account is then opened in
+# Gemini to see whether its limit is reached. No prompt is sent. Both wait for the prompt being
+# answered, hence the long timeouts.
+
+CHECK_TIMEOUT_S = 900
+LIST_OLD_S = 6 * 3600
+_check: dict = {"running": False, "emails": [], "message": "", "failed": False}
+_check_task: Optional[asyncio.Task] = None
+_list_tried = 0.0
+
+
+def list_is_old() -> bool:
+    """Nobody looked at who is signed in for hours (and the last try was not just now)."""
+    return (enabled() and not login_running() and not _check["running"]
+            and time.time() - float(_load().get("list_read_at") or 0) > LIST_OLD_S
+            and (not _list_tried or time.monotonic() - _list_tried > 3600))
+
+
+def start_check(emails: Optional[list[str]] = None) -> bool:
+    """Check these accounts; None means every one, [] only who is signed in."""
+    global _check_task, _list_tried
+    if _check["running"] or login_running():
+        return False
+    _list_tried = time.monotonic()
+    _check.update(running=True, emails=[e.lower() for e in emails or []], message="", failed=False)
+    _check_task = asyncio.create_task(_run_check(emails))
+    return True
+
+
+async def _run_check(emails: Optional[list[str]]) -> None:
+    problems: list[str] = []
+    try:
+        await ensure_running("checking its accounts")
+        listed = await command("accounts", timeout=CHECK_TIMEOUT_S)
+        found = listed.get("accounts") or []
+        if not found:
+            raise RuntimeError(listed.get("error") or "Google showed no signed-in account. Open Browser to see what it shows.")
+        seen_in_browser(found)
+        wanted = [a["email"] for a in accounts()] if emails is None else emails
+        signed = {str(a.get("email") or "").lower() for a in found if a.get("signed_in")}
+        for email in wanted:
+            if email.lower() not in signed:
+                continue
+            seen = await command("look", email=email, timeout=CHECK_TIMEOUT_S)
+            if seen.get("state"):
+                report([{**seen, "email": email}])
+            else:
+                problems.append(f"{email}: {seen.get('error') or 'no answer'}")
+    except Exception as e:  # noqa: BLE001 -- said on the page
+        problems.append(str(e))
+    if problems:
+        logger.warning("gemini browser: account check: %s", "; ".join(problems))
+    _check.update(running=False, message="; ".join(problems)[:400], failed=bool(problems))
 
 
 # -- signing an account in ----------------------------------------------------
@@ -361,7 +520,7 @@ async def _run_login(email: str, password: str) -> None:
                 last_step, last_change = step, time.time()
 
             if step == "done":
-                _put_account(email, state="signed_in", signed_in_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+                _put_account(email, state="signed_in", signed_in_at=_now_iso(), checked_at=_now_iso(), limit_until=0, limit_hard=False)
                 _set("done")
                 logger.info("gemini browser: %s signed in", email)
                 return

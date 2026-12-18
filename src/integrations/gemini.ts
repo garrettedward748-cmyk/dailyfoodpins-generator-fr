@@ -62,10 +62,26 @@ export interface GeminiJob {
   error: string | null;
 }
 
+export interface GeminiAccountRow {
+  email: string;
+  state?: string;
+  added_at?: string;
+  signed_in_at?: string;
+  /** What it is now, from the last prompt or check; unknown until one of them. */
+  status?: 'ready' | 'limit' | 'signed_out' | 'failed' | 'unknown';
+  /** The next prompt is written with it. */
+  in_use?: boolean;
+  checked_at?: string;
+  limit_until?: string | null;
+  answers_today?: number;
+}
+
 export interface GeminiBrowserState {
   enabled: boolean;
   running: boolean;
-  accounts: { email: string; state?: string; added_at?: string; signed_in_at?: string }[];
+  accounts: GeminiAccountRow[];
+  /** The check of the accounts in progress, or how the last one went. */
+  check?: { running: boolean; emails: string[]; message: string; failed: boolean };
   /** Removed in Setup, still perhaps signed in to the browser: passed over. Older services omit it. */
   removed?: string[];
   login: { state: string; message: string; email?: string };
@@ -165,6 +181,16 @@ export class GeminiClient {
   /** An account removed in Setup is written with again, without signing in again. */
   restoreAccount(email: string): Promise<GeminiBrowserState> {
     return this.call<GeminiBrowserState>('/v1/gemini/accounts/restore', { method: 'POST', body: JSON.stringify({ email }) });
+  }
+
+  /** Open an account (every one when none is named) to see whether it is signed in and at its limit. */
+  checkAccounts(email = ''): Promise<GeminiBrowserState> {
+    return this.call<GeminiBrowserState>('/v1/gemini/accounts/check', { method: 'POST', body: JSON.stringify({ email }) });
+  }
+
+  /** Write with this account from the next prompt on. */
+  useAccount(email: string): Promise<GeminiBrowserState> {
+    return this.call<GeminiBrowserState>('/v1/gemini/accounts/use', { method: 'POST', body: JSON.stringify({ email }) });
   }
 
   /** Queue a prompt; returns its id. */

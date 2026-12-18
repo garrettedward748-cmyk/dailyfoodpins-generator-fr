@@ -366,7 +366,7 @@ import { autoKeywordsPage, boardPlanPage, seedPage } from './views/auto-keywords
 import { filterWithModel, parseTopicIdeas, researchKeywords, titleCase, topicCandidates, verifyTopics } from '../research/keywords.js';
 import { googleAccountsPage, IMAGE_METHODS, type GoogleAccountView } from './views/google-accounts.js';
 import { configureGemini, GEMINI_MODEL } from '../llm/gemini.js';
-import { geminiAccount, registerGeminiRoutes } from './gemini.js';
+import { geminiAccount, geminiNotice, registerGeminiRoutes } from './gemini.js';
 import { parseSnapshot, restorableCount, serviceIsBehind, takeSnapshot } from './google-snapshot.js';
 import {
   addBlogQuestions,
@@ -701,10 +701,12 @@ export function buildServer(
    * Facebook pages and tokens, and keyword supply. What stops work comes
    * first.
    */
-  const attentionFor = (): Attention[] => {
+  const attentionFor = (gemini: string | null): Attention[] => {
     const items: Attention[] = [];
 
     items.push(...problemsWithPlaces(settings));
+
+    if (gemini) items.push({ kind: 'warn', text: gemini, href: '/settings/gemini#accounts', action: 'Accounts' });
 
     for (const token of listFbTokens()) {
       if (token.last_error) {
@@ -878,7 +880,7 @@ export function buildServer(
       homePage({
         automationOn: settings.getBool('automation_enabled'),
         running: runningNow(),
-        attention: attentionFor(),
+        attention: attentionFor(await geminiNotice(settings)),
         today: {
           published,
           target: views.filter((s) => s.status === 'active').reduce((n, s) => n + s.dailyTarget, 0),
